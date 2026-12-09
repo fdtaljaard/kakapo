@@ -5,7 +5,9 @@
 to `kakapo.duckdb` on first start.
 
 A portable SQL Server monitor: one `kakapo.exe`, one `kakapo.duckdb` beside it, nothing installed on the
-server. Scope and architecture are in [SCOPE.md](SCOPE.md).
+server. What it is for and what is in or out: [SCOPE.md](SCOPE.md). How the code is built and how to add a
+check, a fix or a page: [ARCHITECTURE.md](ARCHITECTURE.md). What is built and what is next:
+[ROADMAP.md](ROADMAP.md).
 
 ## Run
 
@@ -22,9 +24,10 @@ Windows Credential Manager, never into the file.
 
 The server card then lists the user databases with their Query Store state (green: recommended settings; amber:
 differs; red: off). **Apply recommended settings** shows the exact `ALTER DATABASE` it will run and its rollback,
-runs it on confirmation, reads the options back, and writes a row to the `change` table in DuckDB. That is the only
-write the app makes to a monitored server; everything else is a SELECT. The target settings and rules are in
-`SCOPE.md` section 3a; the API shapes in `docs/phase1-contract.md`.
+runs it on confirmation, reads the options back, and writes a row to the `change` table in DuckDB. Every change
+kakapo makes to a monitored server goes through such a fix: preview, confirm, apply, read back, log. Everything
+else is a SELECT. The target settings and rules are in `SCOPE.md` section 3a; the API shapes in
+`docs/phase1-contract.md`.
 
 **Slow first start.** Antivirus scans the exe the first time a new build runs, which can take over a minute
 before the window appears (measured: 72 s cold, under 3 s warm). Later starts are fast. If a machine scans
@@ -61,14 +64,17 @@ the GitHub CLI (`gh`) logged in, and refuses unless `main` is committed, pushed 
 
 ```
 cmd/sqlmonitor/   main: flags, DuckDB path, HTTP listener, Edge app window
-internal/api/     HTTP JSON routes and the embedded single-page UI
-internal/service/ use cases; the only entry point for api (and later MCP)
-internal/collect/ SQL Server side: connection strings, connection test, later scripts and samplers
+internal/api/     HTTP JSON routes, the localhost guard and the embedded single-page UI
+internal/service/ use cases; the only entry point for api (and for the AI's tools)
+internal/collect/ SQL Server side: every read, and the statements of fixes
 internal/store/   DuckDB: schema migrations, single writer, queries
-internal/cred/    Windows Credential Manager for SQL login passwords
-internal/domain/  model and validation, no I/O
+internal/cred/    Windows Credential Manager for SQL login passwords and the AI key
+internal/domain/  the model and every judgement, no I/O
+internal/ai/      the Anthropic client and the agent's loop
 web/              React + TypeScript + Tailwind + shadcn/ui; web/dist is embedded by web/embed.go
 ```
+
+[ARCHITECTURE.md](ARCHITECTURE.md) has the rules these parts keep.
 
 Every batch kakapo sends to a server starts with `/* kakapo */`, so its own reads never show up as costly
 queries. Rules taken closely from Erik Darling's scripts are marked in the code and listed in
