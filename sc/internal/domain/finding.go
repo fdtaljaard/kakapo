@@ -50,6 +50,9 @@ func (s Severity) Rank() int {
 // Actionable says whether a finding of this severity needs someone to act: all but Info.
 func (s Severity) Actionable() bool { return s.Rank() <= 4 }
 
+// NeedsAttention: Critical, High or Medium. Low and Info are the smaller things a page may fold away.
+func (s Severity) NeedsAttention() bool { return s.Rank() <= 3 }
+
 // Owners.
 const (
 	OwnerUs       = "Us"

@@ -22,6 +22,7 @@ type PerformanceFacts struct {
 
 	StartedAt   time.Time // sqlserver_start_time
 	UptimeHours int       // DATEDIFF(HOUR, sqlserver_start_time, GETDATE()), as the scan counts it
+	AdHocOn     *bool     // optimize for ad hoc workloads, value_in_use; nil when not read. WRK05's compile wait says it.
 
 	// WRK01, WRK02, WRK05: sys.dm_os_wait_stats with the benign list and SLEEP_% left out.
 	Waits      []WaitStat
@@ -541,7 +542,8 @@ func BuildPerformanceCard(f PerformanceFacts, def CardDef, lastDeadlocks *Deadlo
 
 	actionable, critical, clientIT := 0, false, 0
 	for _, x := range b.findings {
-		if x.Severity.Actionable() {
+		// On this card a thing to do is Medium or worse: the screen folds Low and Info away as smaller things.
+		if x.Severity.NeedsAttention() {
 			actionable++
 			if x.Owner == OwnerClientIT {
 				clientIT++
@@ -1085,8 +1087,12 @@ var poisonWaits = []string{"THREADPOOL", "RESOURCE_SEMAPHORE", "RESOURCE_SEMAPHO
 	"LOG_RATE_GOVERNOR", "POOL_LOG_RATE_GOVERNOR", "RESMGR_THROTTLED",
 	"SE_REPL_CATCHUP_THROTTLE", "SE_REPL_COMMIT_ACK", "SE_REPL_SLOW_SECONDARY_THROTTLE"}
 
+// wrk05HighMsPerDay is WRK05's bar of 60 s a day: THREADPOOL and RESOURCE_SEMAPHORE are High from
+// it, and the compile wait is Low under it.
+const wrk05HighMsPerDay = 60000
+
 // wrk05: any poison wait with 5 s or more since the restart; THREADPOOL and RESOURCE_SEMAPHORE at
-// 60 s a day or more High, else Medium.
+// 60 s a day or more High, else Medium; RESOURCE_SEMAPHORE_QUERY_COMPILE under 60 s a day Low.
 func (b *perfBuild) wrk05() {
 	f := b.f
 	days := f.uptimeDays()
@@ -1096,7 +1102,7 @@ func (b *perfBuild) wrk05() {
 				continue
 			}
 			sev := SeverityMedium
-			if (p == "THREADPOOL" || p == "RESOURCE_SEMAPHORE") && float64(w.WaitMs)/days >= 60000 {
+			if (p == "THREADPOOL" || p == "RESOURCE_SEMAPHORE") && float64(w.WaitMs)/days >= wrk05HighMsPerDay {
 				sev = SeverityHigh
 			}
 			why, do := wrk05OtherWhy, wrk05OtherDo
@@ -1108,8 +1114,11 @@ func (b *perfBuild) wrk05() {
 				why = "Queries waited for memory before they could start, because other queries held it all. Usually a few huge sorts or hashes from bad estimates."
 				do = "Find the queries that ask for large memory grants (their plans carry a memory grant warning) and fix their estimates: statistics (MNT04), missing indexes, or the query itself."
 			case "RESOURCE_SEMAPHORE_QUERY_COMPILE":
-				why = "Too many queries compiled at once and ran out of compile memory: a plan cache being cleared, or code that compiles for every value (INS06)."
-				do = "Stop whatever clears the plan cache (MNT05) and switch on optimize for ad hoc workloads (INS06)."
+				why, do = wrk05CompileWhy(f), wrk05CompileDo(f)
+				// A compile that waits delays one query's start; under a minute a day nobody is held up.
+				if float64(w.WaitMs)/days < wrk05HighMsPerDay {
+					sev = SeverityLow
+				}
 			case "IO_QUEUE_LIMIT":
 				why = "The storage could not keep up and SQL Server throttled its own I/O."
 			}
@@ -1119,6 +1128,35 @@ func (b *perfBuild) wrk05() {
 				fmt.Sprintf("Since %s: %s s over %s waits, longest single wait %s ms.", sqlTime(f.StartedAt), n0(float64(w.WaitMs)/1000), n0int(w.Tasks), n0int(w.MaxWaitMs)))
 		}
 	}
+}
+
+// wrk05RestartHours: within this many hours of a restart the compile wait says that the restart is
+// part of it, because every plan is compiled again.
+const wrk05RestartHours = 48
+
+// wrk05CompileWhy is why RESOURCE_SEMAPHORE_QUERY_COMPILE matters, with the restart when it is recent.
+func wrk05CompileWhy(f PerformanceFacts) string {
+	why := "Too many queries compiled at once and ran out of compile memory: a plan cache being cleared, or code that compiles for every value."
+	if f.UptimeHours < wrk05RestartHours && !f.StartedAt.IsZero() {
+		why += fmt.Sprintf(" A restart does the same once: this instance started %s ago, so part of this is every plan being compiled again.",
+			plural(int64(f.UptimeHours), "hour", "hours"))
+	}
+	return why
+}
+
+// wrk05CompileDo is what to do about it. Optimize for ad hoc workloads saves plan cache memory and
+// compiles as often as before, so the Do this never ends in that setting; it says its state as read.
+func wrk05CompileDo(f PerformanceFacts) string {
+	do := "Find what makes SQL Server compile so often: something that clears the plan cache (MNT05), or code that sends each value, " +
+		"or each length of a parameter, as a new statement (SRV07 says whether the server compiles for too many batches). That code should pass parameters of one fixed type."
+	switch {
+	case f.AdHocOn == nil:
+	case *f.AdHocOn:
+		do += " Optimize for ad hoc workloads is already on: it saves memory and does not stop these compiles."
+	default:
+		do += " Optimize for ad hoc workloads is off (INS06): switching it on saves plan cache memory, but does not stop these compiles."
+	}
+	return do
 }
 
 // wrk03: the top 5 missing index suggestions for this database by the scan's score, impact 50%
@@ -1615,7 +1653,7 @@ func (b *perfBuild) qry01() {
 			}
 		}
 		spillKB := q.spillKBPerRun()
-		spills := spillKB >= 8000 // 1,000 pages
+		spills := spillKB >= spillKBPerRunMin
 		grant := q.MaxGrantKB >= 102400 && q.MaxUsedGrantKB >= 0 && q.MaxUsedGrantKB*10 < q.MaxGrantKB
 		unstable := q.Plans > 1 && q.LowRunPlans == q.Plans && !strings.Contains(strings.ToUpper(q.Text), "RECOMPILE")
 		sharePct := 0.0
@@ -1771,6 +1809,10 @@ func (b *perfBuild) qry01() {
 		}
 	}
 }
+
+// spillKBPerRunMin is the TempDB use per run, in KB, from which QRY01 and the query page say it:
+// 1,000 pages.
+const spillKBPerRunMin = 8000
 
 // spillKBPerRun is what a query writes to TempDB per run, in KB: total_spills (pages) from the
 // plan cache, or Query Store's TempDB use when the source has no spill count; -1 when neither is

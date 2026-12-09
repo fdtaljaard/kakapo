@@ -12,6 +12,7 @@ const words: Record<QueryVerdict["verdict"], string> = {
   slower: "Slower",
   same: "No change",
   "too few": "Too few runs",
+  "too small": "Too small to matter",
 }
 
 const tones: Record<QueryVerdict["verdict"], string> = {
@@ -19,6 +20,7 @@ const tones: Record<QueryVerdict["verdict"], string> = {
   slower: "border-l-red-600 dark:border-l-red-500",
   same: "border-l-amber-500",
   "too few": "border-l-muted-foreground/40",
+  "too small": "border-l-muted-foreground/40",
 }
 
 const pills: Record<QueryVerdict["verdict"], string> = {
@@ -26,6 +28,7 @@ const pills: Record<QueryVerdict["verdict"], string> = {
   slower: "bg-red-500/15 text-red-700 dark:text-red-400",
   same: "bg-amber-500/15 text-amber-700 dark:text-amber-400",
   "too few": "bg-muted text-muted-foreground",
+  "too small": "bg-muted text-muted-foreground",
 }
 
 // Pages of 8 KB as "2.4 million pages (18.5 GB)".
@@ -111,7 +114,7 @@ export function PlanTimeline({ detail: d }: { detail: QueryDetail }) {
   const steps: Step[] = [
     ...plans.map((p) => ({ at: p.firstRun ?? "", plan: p })),
     ...d.events
-      .filter((e) => (e.kind === "statistics" || e.kind === "change") && plans.some((p) => p.firstRun && p.firstRun < e.at))
+      .filter((e) => e.kind !== "plan" && plans.some((p) => p.firstRun && p.firstRun < e.at))
       .map((e) => ({ at: e.at, event: e })),
   ].sort((a, b) => a.at.localeCompare(b.at))
   const { inUse, costliest } = chartPlans(d)

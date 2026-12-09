@@ -43,7 +43,7 @@ export interface QuerySummary {
 // Phase 5j (docs/phase5j-contract.md): is it still a problem? The plan in use since it began against
 // the runs before, with 5c's verdict words.
 export interface QueryVerdict {
-  verdict: "faster" | "slower" | "same" | "too few"
+  verdict: "faster" | "slower" | "same" | "too few" | "too small" // too small: under 10 s of CPU in total
   headline: string
   since: string // UTC: the plan in use began, or kakapo's latest change after it (phase 5q)
   change?: string // kakapo's change at since, when the verdict splits there
@@ -66,7 +66,9 @@ export interface QueryPeriod {
 
 export interface QueryEvent {
   at: string // UTC
-  kind: "plan" | "statistics" | "change" // change: kakapo's own, on a table the plans read (phase 5q)
+  // change: kakapo's own, on a table the plans read (phase 5q). seen: made outside kakapo, to an object the
+  // query uses (a view or procedure altered, an index added), as the change log saw it on the server.
+  kind: "plan" | "statistics" | "change" | "seen"
   planId?: number
   text: string
 }

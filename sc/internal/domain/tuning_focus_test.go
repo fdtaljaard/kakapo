@@ -288,7 +288,7 @@ func TestFocusTooEarlyAndNotFollowed(t *testing.T) {
 }
 
 // indexReport is the report centred on index IX_T_V created by kakapo's fix on Tuesday at 14:20; four
-// queries use it, each 50 runs an hour, 22 ms per run before and 0.9 ms after.
+// queries use it, each 50 runs an hour, 220 ms per run before and 9 ms after.
 func indexReport(item TuningFocusItemFact, object string) TuningReport {
 	at := nov(3, 14, 20)
 	f := tunFacts(at, 7)
@@ -299,7 +299,7 @@ func indexReport(item TuningFocusItemFact, object string) TuningReport {
 	f.FocusItems = []TuningFocusItemFact{item}
 	for i := 0; i < 4; i++ {
 		h := fmt.Sprintf("0x00000000000000B%d", i)
-		f.FocusHours = append(f.FocusHours, focusHours(1, h, at, spec{50, 50, 22, 0.9})...)
+		f.FocusHours = append(f.FocusHours, focusHours(1, h, at, spec{50, 50, 220, 9})...)
 		f.FocusQueries = append(f.FocusQueries, TuningFocusQueryFact{N: 1, QueryHash: h, Text: fmt.Sprintf("SELECT v FROM dbo.T WHERE k = @k%d", i)})
 	}
 	return BuildTuningReport(f, []Change{c}, TuningOptions{Business: bh0817})
@@ -311,13 +311,13 @@ func TestFocusIndex(t *testing.T) {
 		QueryHash: "0x00000000000000B0"}
 	r := indexReport(used, "dbo.T.IX_T_V")
 	fo := r.Focus
-	want := "Since index IX_T_V was created on dbo.T on Tue 3 Nov 14:20, the 4 queries that use it take 0.9 ms of CPU per run instead of 22.0 ms (96% less) over 4 business hours, and they run about as often (200 runs an hour against 200): the change made them cheaper. It was used 60 times (60 seeks); SQL Server also updates it on every write to dbo.T (1,200 updates so far)."
+	want := "Since index IX_T_V was created on dbo.T on Tue 3 Nov 14:20, the 4 queries that use it take 9.0 ms of CPU per run instead of 220 ms (96% less) over 4 business hours, and they run about as often (200 runs an hour against 200): the change made them cheaper. It was used 60 times (60 seeks); SQL Server also updates it on every write to dbo.T (1,200 updates so far)."
 	if fo == nil || fo.Sentence != want || fo.Verdict != VerdictFaster {
 		t.Fatalf("index used:\n%+v\nwant\n%s", fo, want)
 	}
 	// The queries that use it, named, before and after.
 	if len(fo.Rows) != 4 || fo.Rows[0].Verdict != VerdictFaster || !strings.HasPrefix(fo.Rows[0].Name, `the ad hoc query "SELECT v FROM dbo.T`) ||
-		val(fo.Rows[0].CPUBeforeMs) != 22 || val(fo.Rows[0].CPUNowMs) != 0.9 || fo.Rows[0].RunsPerHourNow != 50 {
+		val(fo.Rows[0].CPUBeforeMs) != 220 || val(fo.Rows[0].CPUNowMs) != 9 || fo.Rows[0].RunsPerHourNow != 50 {
 		t.Errorf("rows %+v", fo.Rows)
 	}
 	if fo.Index == nil || !fo.Index.Used || fo.Index.Since != "2026-11-03T14:20:00" || fo.Index.Table != "dbo.T" ||
@@ -363,7 +363,7 @@ func TestFocusDeploy(t *testing.T) {
 	for i := 1; i <= 3; i++ {
 		f.FocusItems = append(f.FocusItems, TuningFocusItemFact{N: i, ObjectID: int64(100 + i), QueryHash: fmt.Sprintf("0x00000000000000C%d", i)})
 	}
-	f.FocusHours = append(focusHours(1, "", at, spec{3200, 3150, 12.4, 8.6}), focusHours(2, "", at, spec{100, 100, 12.4, 18})...)
+	f.FocusHours = append(focusHours(1, "", at, spec{3200, 3150, 12.4, 8.6}), focusHours(2, "", at, spec{1000, 1000, 12.4, 18})...)
 	f.FocusHours = append(f.FocusHours, focusHours(3, "", at, spec{1, 1, 5, 5})...)
 	r := BuildTuningReport(f, []Change{c}, TuningOptions{Business: bh0817})
 	fo := r.Focus
@@ -379,7 +379,7 @@ func TestFocusDeploy(t *testing.T) {
 	if strings.Join(order, ",") != "dbo.A=faster,dbo.B=slower,dbo.C=too few" || fo.Rows[0].QueryHash != "0x00000000000000C1" {
 		t.Errorf("deploy rows %v", order)
 	}
-	if !strings.Contains(r.Handover, "- dbo.B (0x00000000000000C2): 12.4 ms -> 18.0 ms per run; 600 -> 400 runs; slower") {
+	if !strings.Contains(r.Handover, "- dbo.B (0x00000000000000C2): 12.4 ms -> 18.0 ms per run; 6,000 -> 4,000 runs; slower") {
 		t.Errorf("handover:\n%s", r.Handover)
 	}
 	if deployBy("Deploy by ? (x): 6 objects") != "" || deployBy("something else") != "" {
@@ -393,11 +393,20 @@ func TestFocusView(t *testing.T) {
 	c := seen(41, at, "dbo.vOrders", "VIEW", `View dbo.vOrders altered by DOMAIN\jane on APP01 (SSMS)`)
 	f.Focus = TuningFocusFor(c)
 	f.FocusItems = []TuningFocusItemFact{{N: 1, ObjectID: 9, QueryHash: "0x00000000000000D0"}}
-	f.FocusHours = focusHours(1, "0x00000000000000D0", at, spec{40, 40, 30, 10})
+	f.FocusHours = focusHours(1, "0x00000000000000D0", at, spec{400, 400, 30, 10})
 	f.FocusQueries = []TuningFocusQueryFact{{N: 1, QueryHash: "0x00000000000000D0", ObjectName: "dbo.Report", Text: "SELECT * FROM dbo.vOrders"}}
 	r := BuildTuningReport(f, []Change{c}, TuningOptions{Business: bh0817})
-	want := "Since view dbo.vOrders was altered on Tue 3 Nov 14:20, the 1 query that names it uses 10.0 ms of CPU per run instead of 30.0 ms (67% less) over 4 business hours, and it runs about as often (40 runs an hour against 40): the change made it cheaper."
+	want := "Since view dbo.vOrders was altered on Tue 3 Nov 14:20, the 1 query that names it uses 10.0 ms of CPU per run instead of 30.0 ms (67% less) over 4 business hours, and it runs about as often (400 runs an hour against 400): the change made it cheaper."
 	if r.Focus == nil || r.Focus.Sentence != want || len(r.Focus.Rows) != 1 || r.Focus.Rows[0].Name != "dbo.Report" {
 		t.Errorf("view:\n%+v\nwant\n%s", r.Focus, want)
+	}
+
+	// The same change on a tenth of the runs: 3 times cheaper per run, 3.2 s of CPU in all. Too small to matter.
+	f.FocusHours = focusHours(1, "0x00000000000000D0", at, spec{40, 40, 30, 10})
+	r = BuildTuningReport(f, []Change{c}, TuningOptions{Business: bh0817})
+	want = "Since view dbo.vOrders was altered on Tue 3 Nov 14:20, the 1 query that names it uses 10.0 ms of CPU per run instead of 30.0 ms, " +
+		"but over 160 runs that adds up to 3,200 ms of CPU: too small to matter."
+	if r.Focus == nil || r.Focus.Verdict != VerdictSmall || r.Focus.Sentence != want {
+		t.Errorf("small view:\n%+v\nwant\n%s", r.Focus, want)
 	}
 }

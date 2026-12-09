@@ -67,4 +67,5 @@ export const verdictColour: Record<Verdict, string> = {
   new: "text-sky-700 dark:text-sky-400",
   gone: "text-sky-700 dark:text-sky-400",
   "too few": "text-muted-foreground",
+  "too small": "text-muted-foreground",
 }

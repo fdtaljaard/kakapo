@@ -200,3 +200,22 @@ func TestQueryVerdictSplitsAtOwnChange(t *testing.T) {
 		t.Errorf("earlier change moved Since: %+v", v)
 	}
 }
+
+// Twice as cheap per run, but 2 ms against 0.9 ms over 91 runs is a tenth of a second in all: too small to matter.
+func TestQueryVerdictTooSmall(t *testing.T) {
+	f := fixedQueryFacts()
+	for i, h := range f.History {
+		per := int64(2000)
+		if h.PlanID == 270017 {
+			per = 900
+		}
+		f.History[i].CPU = h.Runs * per
+	}
+	v := BuildQueryDetail(f, true).Verdict
+	if v == nil || v.Verdict != VerdictSmall {
+		t.Fatalf("verdict %+v", v)
+	}
+	if want := "Nothing: over 91 runs the difference adds up to 100 ms of CPU, too small to matter."; v.ToDo != want {
+		t.Errorf("to do %q", v.ToDo)
+	}
+}

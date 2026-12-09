@@ -103,9 +103,9 @@ func TestTuningReportFocusJSON(t *testing.T) {
 		QueryStoreState: "READ_WRITE", IntervalMinutes: 15}
 	for h := time.Date(2026, 11, 3, 10, 0, 0, 0, time.UTC); h.Before(time.Date(2026, 11, 4, 10, 0, 0, 0, time.UTC)); h = h.Add(time.Hour) {
 		f.Hours = append(f.Hours, domain.TuningHourFact{Hour: h, Executions: 1000, CPU: 1_800_000_000})
-		runs, cpu := int64(300), int64(300*12_000)
+		runs, cpu := int64(3000), int64(3000*12_000)
 		if h.After(at) {
-			cpu = 300 * 8_000
+			cpu = 3000 * 8_000
 		}
 		f.FocusHours = append(f.FocusHours, domain.TuningFocusHourFact{N: 1, Hour: h, Runs: runs, CPU: cpu})
 	}

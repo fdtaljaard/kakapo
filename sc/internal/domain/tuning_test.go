@@ -367,9 +367,15 @@ func TestVerdicts(t *testing.T) {
 		b, n   float64
 		want   string
 	}{
-		{100, 100, 10, 8, VerdictFaster}, {100, 100, 10, 8.01, VerdictSame}, {100, 100, 10, 12.5, VerdictSlower},
-		{100, 100, 10, 12.49, VerdictSame}, {0, 20, 0, 5, VerdictNew}, {0, 19, 0, 5, VerdictTooFew}, {20, 0, 5, 0, VerdictGone},
-		{19, 0, 5, 0, VerdictTooFew}, {19, 100, 10, 1, VerdictTooFew}, {100, 19, 10, 1, VerdictTooFew}, {20, 20, 10, 5, VerdictFaster},
+		{10000, 10000, 10, 8, VerdictFaster}, {10000, 10000, 10, 8.01, VerdictSame}, {10000, 10000, 10, 12.5, VerdictSlower},
+		{10000, 10000, 10, 12.49, VerdictSame}, {0, 20, 0, 5, VerdictNew}, {0, 19, 0, 5, VerdictTooFew}, {20, 0, 5, 0, VerdictGone},
+		{19, 0, 5, 0, VerdictTooFew}, {19, 100, 10, 1, VerdictTooFew}, {100, 19, 10, 1, VerdictTooFew}, {20, 20, 1000, 500, VerdictFaster},
+		// Faster or slower by the ratio, but under 10 s of CPU in total: too small to matter.
+		{100, 100, 10, 8, VerdictSmall}, {100, 100, 10, 12.5, VerdictSmall}, {20, 20, 1000, 500.1, VerdictSmall},
+		{240, 240, 0.9, 2, VerdictSmall},          // the scratch query: 0.3 s in total
+		{100000, 100000, 2525, 17, VerdictFaster}, // a view rewritten: hours of CPU a day
+		{30, 30, 3900, 640, VerdictFaster},        // few runs, seconds each: 98 s
+		{150000, 150000, 1, 1.25, VerdictSlower},  // a quarter of a millisecond, 150,000 times: 37 s
 	} {
 		if got := TuningVerdict(c.rb, c.rn, c.b, c.n); got != c.want {
 			t.Errorf("verdict %d/%d %v->%v: %s, want %s", c.rb, c.rn, c.b, c.n, got, c.want)
@@ -407,9 +413,9 @@ func tunedFacts() TuningFacts {
 			continue
 		}
 		after := !h.Hour.Before(nov(3, 14, 0))
-		pick, slow := 20.0, 4.0
+		pick, slow := 20.0, 40.0
 		if after {
-			pick, slow = 8, 6
+			pick, slow = 8, 70
 			f.ShapeHours = append(f.ShapeHours, TuningShapeHourFact{QueryHash: "0x0000000000000002", Hour: h.Hour, Executions: 30, CPU: 30 * 5 * 1000})
 		}
 		f.ShapeHours = append(f.ShapeHours,
@@ -477,7 +483,7 @@ func TestQueriesRegressionsFailuresAndSentences(t *testing.T) {
 	wantTexts := []string{
 		"Since the statistics update on dbo.StockUnit on Tue 3 Nov 14:20, CPU per execution in business hours is down 33% (from 12.0 ms to 8.0 ms) over 4 hours; executions per hour are the same, so the work got cheaper, not rarer.",
 		"dbo.USP_PICKING got faster since the change: 20.0 ms of CPU per run before, 8.0 ms now, over 1,600 runs.",
-		"dbo.USP_SLOW got slower since the change: 4.0 ms of CPU per run before, 6.0 ms now, over 400 runs. Investigate it.",
+		"dbo.USP_SLOW got slower since the change: 40.0 ms of CPU per run before, 70.0 ms now, over 400 runs. Investigate it.",
 		"The new plan of dbo.USP_PICKING uses 2.1 x the CPU per run of the one before and appeared 40 minutes after the change: force the old plan, or revert.",
 		"dbo.USP_AUDIT has failed 15 times since the change (12 timed out or were cancelled, 3 ended in an error), first at Tue 3 Nov 15:00.",
 	}

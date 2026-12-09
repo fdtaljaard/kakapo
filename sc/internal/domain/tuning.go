@@ -44,6 +44,13 @@ const (
 	TuningSlowerRatio = 1.25
 	TuningMinRuns     = 20
 
+	// A faster or slower query counts only when the difference adds up: the change in CPU per run
+	// times the runs since is 10 seconds or more. Under that the verdict is VerdictSmall. The 10 seconds
+	// is Microsoft's figure: automatic plan correction acts when "the estimated CPU gain is higher than
+	// 10 seconds" (Microsoft Learn, Automatic tuning). Microsoft multiplies by the runs of both plans;
+	// kakapo counts only the runs since the change, the CPU really added or saved, which is stricter.
+	TuningMinTotalMs = 10000.0
+
 	// Before is the business hours earlier the same day when there are at least two, else the
 	// business hours of the five working days before.
 	TuningSameDayMinHours = 2
@@ -84,6 +91,8 @@ const (
 	VerdictNew    = "new"
 	VerdictGone   = "gone"
 	VerdictTooFew = "too few"
+	// VerdictSmall: faster or slower by the ratio, but under TuningMinTotalMs in total: too small to matter.
+	VerdictSmall = "too small"
 )
 
 // performanceChangeTypes are the change log's types that can affect performance; the latest of them
@@ -693,7 +702,7 @@ func BuildTuningReport(f TuningFacts, changes []Change, opt TuningOptions) Tunin
 		tooEarly: centre != nil && ns.hours < TuningSameDayMinHours})
 	if r.Focus != nil && r.Focus.Sentence != "" {
 		l := TuningLine{Text: r.Focus.Sentence, Copy: r.Focus.Copy}
-		if r.Focus.Kind != FocusDeploy && (r.Focus.Verdict == VerdictFaster || r.Focus.Verdict == VerdictSlower || r.Focus.Verdict == VerdictSame) {
+		if r.Focus.Kind != FocusDeploy && (r.Focus.Verdict == VerdictFaster || r.Focus.Verdict == VerdictSlower || r.Focus.Verdict == VerdictSame || r.Focus.Verdict == VerdictSmall) {
 			l.QueryHash = r.Focus.QueryHash
 		}
 		r.Explain = append([]TuningLine{l}, r.Explain...)
@@ -731,12 +740,20 @@ func TuningVerdict(runsBefore, runsNow int64, cpuBefore, cpuNow float64) string 
 		return VerdictGone
 	case runsBefore < TuningMinRuns || runsNow < TuningMinRuns:
 		return VerdictTooFew
+	case cpuNow > TuningFasterRatio*cpuBefore && cpuNow < TuningSlowerRatio*cpuBefore:
+		return VerdictSame
+	case TuningTotalMs(runsNow, cpuBefore, cpuNow) < TuningMinTotalMs:
+		return VerdictSmall
 	case cpuNow <= TuningFasterRatio*cpuBefore:
 		return VerdictFaster
-	case cpuNow >= TuningSlowerRatio*cpuBefore:
-		return VerdictSlower
 	}
-	return VerdictSame
+	return VerdictSlower
+}
+
+// TuningTotalMs is the CPU a change added or saved in total, in ms and without its sign: the
+// difference per run times the runs since.
+func TuningTotalMs(runsNow int64, cpuBefore, cpuNow float64) float64 {
+	return math.Abs(cpuNow-cpuBefore) * float64(runsNow)
 }
 
 // WorkingDaysBefore are the n Monday-to-Friday dates before a day, nearest first.
@@ -1152,7 +1169,7 @@ func tQueries(f TuningFacts, hours []tHour, before, now []int) []TuningQuery {
 		}
 		q.Verdict = TuningVerdict(a.rb, a.rn, cb, cn)
 		switch q.Verdict {
-		case VerdictFaster, VerdictSlower, VerdictSame:
+		case VerdictFaster, VerdictSlower, VerdictSame, VerdictSmall:
 			q.ImpactMsPerHour = (cn - cb) * float64(a.rn) / float64(len(now))
 		case VerdictNew:
 			q.ImpactMsPerHour = float64(a.cn) / 1000 / float64(len(now))
@@ -1494,7 +1511,10 @@ func tTileText(t TuningTile) string {
 		return n0(*v)
 	}
 	s := val(t.Before, t.BeforeText) + " -> " + val(t.Now, t.NowText)
-	if t.Pct != nil {
+	// A tile judged the same says so without its percent: 1% up or down is not a change.
+	if t.Pct != nil && t.Tone == ToneSame {
+		s += " (same)"
+	} else if t.Pct != nil {
 		s += fmt.Sprintf(" (%+.0f%%, %s)", *t.Pct, t.Tone)
 	}
 	return s

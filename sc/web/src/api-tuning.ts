@@ -7,7 +7,7 @@ import type { QueryAction } from "./api-queries"
 
 export type HourClass = "business" | "night" | "weekend"
 export type TileTone = "better" | "worse" | "same" | "more" | "fewer"
-export type Verdict = "faster" | "slower" | "same" | "new" | "gone" | "too few"
+export type Verdict = "faster" | "slower" | "same" | "new" | "gone" | "too few" | "too small"
 
 export interface TuningReport {
   database: string

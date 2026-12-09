@@ -355,7 +355,7 @@ func fVerdict(b, n fSum) (string, float64) {
 	v := TuningVerdict(b.runs, n.runs, b.cpuPerRun, n.cpuPerRun)
 	impact := 0.0
 	switch v {
-	case VerdictFaster, VerdictSlower, VerdictSame:
+	case VerdictFaster, VerdictSlower, VerdictSame, VerdictSmall:
 		impact = (n.cpuPerRun - b.cpuPerRun) * float64(n.runs) / float64(n.hours)
 	case VerdictNew:
 		impact = float64(n.cpu) / 1000 / float64(n.hours)
@@ -572,7 +572,7 @@ func (in focusInput) deploySentence(fo *TuningFocus) string {
 			slower = append(slower, r)
 		case VerdictFaster:
 			faster = append(faster, r)
-		case VerdictSame:
+		case VerdictSame, VerdictSmall:
 			same++
 		}
 	}
@@ -787,6 +787,9 @@ func (in focusInput) sentence(fo *TuningFocus, o FocusObject, it TuningFocusItem
 			return s + ", but " + runs + ", so " + map[bool]string{false: "its", true: "their"}[many] + " load changed even if each run did not." + usage
 		}
 		return s + ": the change made no difference that Query Store can see." + usage
+	case VerdictSmall:
+		return fmt.Sprintf("%s %s %s of CPU per run instead of %s, but over %s that adds up to %s of CPU: too small to matter.", intro, use, tMs(n.cpuPerRun),
+			tMs(b.cpuPerRun), plural(n.runs, "run", "runs"), tMs(TuningTotalMs(n.runs, b.cpuPerRun, n.cpuPerRun))) + usage
 	case VerdictFaster, VerdictSlower:
 		runs, _ := fRunsClause(pron, many, b, n)
 		obj := map[bool]string{false: "it", true: "them"}[many]

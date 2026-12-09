@@ -667,6 +667,123 @@ func qPlanDatabase(database string, objs []ShowplanObject) string {
 	return other
 }
 
+// qOtherTables are the tables a query reads in one other database, as schema.table.
+type qOtherTables struct {
+	Database string
+	Tables   []string
+}
+
+// qOtherDatabaseTables are the user tables the plans read in other databases, by database, in the
+// order the plans name them (docs/troubleshooting-review-views.md, item 2): a view over an ERP's
+// tables beside this database. Two cases:
+//   - a plan names this database and others: the others' tables;
+//   - a plan names one other database only. qPlanDatabase takes that for a restored copy, and
+//     collect.QueryDetail then looks the tables up here. When the read found none of them, they are the
+//     other database's. When it found any, or could not read, the restored copy stands.
+//
+// TempDB, system tables, temporary tables and table variables are left out.
+func qOtherDatabaseTables(f QueryFacts) []qOtherTables {
+	noneFound := f.TablesError == "" && len(f.Tables) > 0
+	for _, t := range f.Tables {
+		if t.Found {
+			noneFound = false
+		}
+	}
+	plans := []string{}
+	for _, p := range f.Plans {
+		plans = append(plans, p.Plan)
+	}
+	for _, c := range f.CachedPlans {
+		plans = append(plans, c.Plan)
+	}
+	out := []qOtherTables{}
+	at := map[string]int{}
+	seen := map[string]bool{}
+	for _, p := range plans {
+		if p == "" {
+			continue
+		}
+		objs := ParseShowplan(p).Objects
+		restored := !strings.EqualFold(qPlanDatabase(f.Database, objs), f.Database)
+		if restored && !noneFound {
+			continue
+		}
+		for _, o := range objs {
+			if o.Database == "" || strings.EqualFold(o.Database, f.Database) || strings.EqualFold(o.Database, "tempdb") || !qShowplanTableOf(o.Database, o) {
+				continue
+			}
+			db, name := strings.ToLower(o.Database), o.Schema+"."+o.Table
+			if seen[db+"\x00"+strings.ToLower(name)] {
+				continue
+			}
+			seen[db+"\x00"+strings.ToLower(name)] = true
+			i, ok := at[db]
+			if !ok {
+				i = len(out)
+				at[db] = i
+				out = append(out, qOtherTables{Database: o.Database})
+			}
+			out[i].Tables = append(out[i].Tables, name)
+		}
+	}
+	return out
+}
+
+// qOtherShown is how many of another database's tables a sentence names.
+const qOtherShown = 4
+
+// qOtherDatabaseLine says that the query reads another database's tables, which this page does not
+// judge and never changes; "" when it reads none.
+func qOtherDatabaseLine(database string, other []qOtherTables) string {
+	if len(other) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(other))
+	for _, o := range other {
+		names := o.Tables
+		if len(names) > qOtherShown {
+			names = append(append([]string{}, names[:qOtherShown]...), fmt.Sprintf("%d more", len(o.Tables)-qOtherShown))
+		}
+		parts = append(parts, o.Database+" ("+qJoinAnd(names)+")")
+	}
+	// kakapo opens user databases only: a system database (msdb's history tables) gets no "open it".
+	lead, open := "It reads tables in another database, ", ": open "+other[0].Database+" in kakapo to see them"
+	if len(other) > 1 {
+		lead, open = "It reads tables in other databases: ", ": open those databases in kakapo to see them"
+	}
+	for _, o := range other {
+		switch strings.ToLower(o.Database) {
+		case "master", "model", "msdb":
+			open = ""
+		}
+	}
+	return lead + qJoinAnd(parts) + ". Their size, statistics and indexes are not read from " + database + "'s page" + open +
+		". kakapo offers no change to another database from here."
+}
+
+// qOtherDatabaseSets are the names qOtherDatabaseTables found, lowered: the databases, and the
+// tables as schema.table.
+func qOtherDatabaseSets(other []qOtherTables) (databases, tables map[string]bool) {
+	databases, tables = map[string]bool{}, map[string]bool{}
+	for _, o := range other {
+		databases[strings.ToLower(o.Database)] = true
+		for _, t := range o.Tables {
+			tables[strings.ToLower(t)] = true
+		}
+	}
+	return databases, tables
+}
+
+// qHintDatabase is the database of a missing index hint's "[database].[schema].[table]", lowered;
+// "" when the hint names none.
+func qHintDatabase(table string) string {
+	i := strings.Index(table, "].")
+	if !strings.HasPrefix(table, "[") || i < 0 {
+		return ""
+	}
+	return strings.ToLower(qUnbracket(table[:i+1]))
+}
+
 func qShowplanTableOf(database string, o ShowplanObject) bool {
 	switch {
 	case o.Schema == "" || o.Table == "":
@@ -690,7 +807,10 @@ func qContainsFold(list []string, s string) bool {
 	return false
 }
 
-// qQueryWaitWords are sp_QuickieStore's wait categories in the words a non-DBA reads.
+// qQueryWaitWords are sp_QuickieStore's wait categories in the words a non-DBA reads. Other Disk IO
+// holds IO_COMPLETION (non-data page I/O: a sort or a join written to TempDB), ASYNC_IO_COMPLETION,
+// BACKUPIO, WRITE_COMPLETION, IO_QUEUE_LIMIT and IO_RETRY (Microsoft Learn,
+// sys.query_store_wait_stats, "Wait categories mapping table").
 var qQueryWaitWords = map[string]string{
 	"CPU":               "waiting for its turn on a CPU (long runs take turns; or the server is busy)",
 	"Worker Thread":     "waiting for a worker thread (the server ran out of threads)",
@@ -712,7 +832,7 @@ var qQueryWaitWords = map[string]string{
 	"User Wait":         "in a WAITFOR in the code",
 	"Tracing":           "waiting for traces or Extended Events",
 	"Full Text Search":  "on full-text search",
-	"Other Disk IO":     "on other disk reads and writes (backups, file growth)",
+	"Other Disk IO":     "on other disk reads and writes (sorts and joins written to TempDB, backups, file growth)",
 	"Replication":       "waiting for replication",
 	"Log Rate Governor": "held back by the log rate limit",
 }
@@ -842,6 +962,7 @@ func BuildQueryDetail(f QueryFacts, canChange bool) QueryDetail {
 	})
 
 	// What each plan says, and its actions.
+	otherDatabases, otherTables := qOtherDatabaseSets(qOtherDatabaseTables(f))
 	for i := range d.Plans {
 		p := &d.Plans[i]
 		if i < queryPlanXMLMax {
@@ -854,7 +975,12 @@ func BuildQueryDetail(f QueryFacts, canChange bool) QueryDetail {
 			p.Parameters = sp.Parameters
 			for _, mi := range sp.MissingIndexes {
 				table, here := qThisDatabaseTable(mi.Table, f.Database, sp)
-				if canChange && here {
+				// A hint on another database's table stays as SQL Server named it, with no fix.
+				other := otherDatabases[qHintDatabase(mi.Table)]
+				if other {
+					mi.TableName = qUnbracket(mi.Table[:strings.Index(mi.Table, "].")+1]) + "." + mi.TableName
+				}
+				if canChange && here && !other {
 					mi.Table = table
 					mi.Action = qCreateIndexAction(mi, p.PlanID)
 				}
@@ -878,7 +1004,7 @@ func BuildQueryDetail(f QueryFacts, canChange bool) QueryDetail {
 	d.History = qQueryHistory(f.History)
 	d.Waits = qQueryWaits(f.Waits)
 	d.Statements = qProcStatements(f.Statements, f.QueryHash)
-	d.Tables = qQueryTables(f, d.Plans, canChange)
+	d.Tables = qQueryTables(f, d.Plans, canChange, otherTables)
 	if d.Source == QueryDetailFromQueryStore {
 		qPlanFirstRuns(f, d.Plans)
 		d.Events = qQueryEvents(f, d)
@@ -1231,8 +1357,9 @@ func qProcStatements(ss []ProcStatementFact, hash string) []ProcStatement {
 }
 
 // qQueryTables are the tables of this database the plans touch, with their size and statistics
-// age, largest first; stale statistics carry the update-statistics-table action.
-func qQueryTables(f QueryFacts, plans []QueryPlan, canChange bool) []QueryTable {
+// age, largest first; stale statistics carry the update-statistics-table action. A table not found
+// here that is another database's (other, schema.table lowered) is left out: qOtherDatabaseLine says it.
+func qQueryTables(f QueryFacts, plans []QueryPlan, canChange bool, other map[string]bool) []QueryTable {
 	indexes, scanned := map[string][]string{}, map[string][]string{}
 	for _, o := range ShowplanTables(f.Database, qPlanXMLs(f, plans)...) {
 		if o.Index != "" {
@@ -1244,6 +1371,9 @@ func qQueryTables(f QueryFacts, plans []QueryPlan, canChange bool) []QueryTable 
 	}
 	out := []QueryTable{}
 	for _, t := range f.Tables {
+		if !t.Found && other[strings.ToLower(t.Schema+"."+t.Table)] {
+			continue
+		}
 		x := QueryTable{Schema: t.Schema, Table: t.Table, Name: t.Schema + "." + t.Table, Found: t.Found, Rows: t.Rows,
 			Statistics: t.Stats, OldestUpdate: t.OldestUpdate, MaxModifiedPct: roundHalfAway(t.MaxModPct, 1),
 			Indexes: indexes[strings.ToLower(t.Schema+"."+t.Table)]}
@@ -1587,6 +1717,15 @@ func qExplainLines(f QueryFacts, d QueryDetail, canChange bool) []ExplainLine {
 		if active.PlanTooBig {
 			add("Its plan is too large to inspect here (over 2 MB): save it from SSMS.", nil)
 		}
+		// TempDB per run of the plan in use, at QRY01's bar. Query Store counts spills and temporary
+		// tables together, so the sentence names both.
+		if t := active.TempdbMBPerRun; t != nil && *t*1024 >= spillKBPerRunMin {
+			add(fmt.Sprintf("Each run uses about %s MB of TempDB: a sort or a join too big for its memory is written there, or the statement fills a temporary table. "+
+				"That is disk work on every run; the fix is to read or sort fewer rows.", kbAsMB(*t*1024)), nil)
+		}
+	}
+	if line := qOtherDatabaseLine(f.Database, qOtherDatabaseTables(f)); line != "" {
+		add(line, nil)
 	}
 	shown := 0
 	seen := map[string]bool{}

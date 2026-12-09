@@ -55,7 +55,7 @@ export function SameHourTable({ rows, day }: { rows: TuningSameHour[]; day: stri
                     pct !== null && pct >= 10 && "text-red-700 dark:text-red-400",
                   )}
                 >
-                  {r.day.note === "change" ? "not compared" : signedPct(pct)}
+                  {r.day.note === "change" ? "not compared" : pct !== null && Math.abs(pct) < 10 ? "same" : signedPct(pct)}
                 </TableCell>
               </TableRow>
             )
@@ -67,7 +67,7 @@ export function SameHourTable({ rows, day }: { rows: TuningSameHour[]; day: stri
 }
 
 function impactText(q: TuningQuery): string {
-  if (q.verdict === "too few" || q.impactMsPerHour === 0) return ""
+  if (q.verdict === "too few" || q.verdict === "too small" || q.impactMsPerHour === 0) return ""
   const v = tuningMs(Math.abs(q.impactMsPerHour))
   return q.impactMsPerHour < 0 ? `saves ${v} of CPU an hour` : `adds ${v} of CPU an hour`
 }

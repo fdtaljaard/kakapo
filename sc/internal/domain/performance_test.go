@@ -314,6 +314,49 @@ func TestPerformanceWRK05(t *testing.T) {
 	if x := one(t, fs, "WRK05"); x.Severity != SeverityHigh {
 		t.Errorf("a short day %+v", x)
 	}
+
+	// The compile wait never tells you to switch on a setting that is on, or that would not cure it.
+	on, off := true, false
+	compile := func(adHoc *bool, uptimeHours int) Finding {
+		f := goodPerf()
+		f.AdHocOn, f.UptimeHours = adHoc, uptimeHours
+		f.Waits = []WaitStat{{"RESOURCE_SEMAPHORE_QUERY_COMPILE", 27000, 0, 442, 583}}
+		_, fs, _ := runPerf(f)
+		return one(t, fs, "WRK05")
+	}
+	x := compile(&on, 240)
+	if !strings.HasPrefix(x.DoThis, "Find what makes SQL Server compile so often: something that clears the plan cache (MNT05), or code that sends each value") ||
+		!strings.HasSuffix(x.DoThis, "Optimize for ad hoc workloads is already on: it saves memory and does not stop these compiles.") ||
+		strings.Contains(x.DoThis, "switch on") || strings.Contains(x.Why, "restart") {
+		t.Errorf("setting on: %+v", x)
+	}
+	if x = compile(&off, 240); !strings.HasSuffix(x.DoThis, "Optimize for ad hoc workloads is off (INS06): switching it on saves plan cache memory, but does not stop these compiles.") {
+		t.Errorf("setting off: %q", x.DoThis)
+	}
+	if x = compile(nil, 240); strings.Contains(x.DoThis, "ad hoc") || !strings.HasSuffix(x.DoThis, "one fixed type.") {
+		t.Errorf("setting not read: %q", x.DoThis)
+	}
+	// 27 s over ten days is far under a minute a day: Low, a smaller thing. From a minute a day it is Medium.
+	if x = compile(&on, 240); x.Severity != SeverityLow {
+		t.Errorf("small compile wait is %s", x.Severity)
+	}
+	// A Low finding is not a thing to do on this card: it stays in the findings and the card stays green.
+	f = goodPerf()
+	f.Waits = []WaitStat{{"RESOURCE_SEMAPHORE_QUERY_COMPILE", 27000, 0, 442, 583}}
+	c, fs, _ := runPerf(f)
+	if one(t, fs, "WRK05"); c.Status != StatusGreen || c.ToDo != 0 || c.StatusText != "No problem found" {
+		t.Errorf("card with only a small compile wait: %s, %q, %d to do", c.Status, c.StatusText, c.ToDo)
+	}
+	f = goodPerf()
+	f.Waits = []WaitStat{{"RESOURCE_SEMAPHORE_QUERY_COMPILE", 600000, 0, 9000, 583}}
+	c, fs, _ = runPerf(f)
+	if x = one(t, fs, "WRK05"); x.Severity != SeverityMedium || c.Status != StatusAmber || c.ToDo != 1 {
+		t.Errorf("a minute a day of compile waits is %s, card %s, %d to do", x.Severity, c.Status, c.ToDo)
+	}
+	// Soon after a restart, the restart is part of it.
+	if x = compile(&on, 19); !strings.HasSuffix(x.Why, "A restart does the same once: this instance started 19 hours ago, so part of this is every plan being compiled again.") {
+		t.Errorf("after a restart: %q", x.Why)
+	}
 }
 
 func TestPerformanceWRK06(t *testing.T) {

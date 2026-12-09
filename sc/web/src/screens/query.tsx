@@ -236,7 +236,7 @@ function QueryBody({
   database: string
 }) {
   const v = d.verdict
-  const [open, setOpen] = useState(!v || v.verdict !== "faster")
+  const [open, setOpen] = useState(!v || (v.verdict !== "faster" && v.verdict !== "too small"))
   const [hoursShown, hoursToggle] = useShow()
   const [plansShown, plansToggle] = useShow()
   const [waitsShown, waitsToggle] = useShow()

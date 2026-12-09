@@ -10,6 +10,9 @@ import (
 	"sqlmonitor/internal/domain"
 )
 
+// queryHarvestTime bounds the query page's read of the default trace.
+const queryHarvestTime = 30 * time.Second
+
 // QueryDetail reads one query of a database by its query hash, as a QRY01 finding names it
 // (docs/phase4c-contract.md, part 1): its plans, what they say, its history and waits, the
 // statements of its procedure and the tables it touches, with the plain sentences and the fixes
@@ -53,6 +56,16 @@ func (s *Service) QueryDetail(ctx context.Context, serverID int64, dbName, hash 
 	if f.DuplicateFindings, err = s.store.LastFindings(ctx, serverID, d.Name, domain.CardDesign, "IDX04"); err != nil {
 		return domain.QueryDetail{}, err
 	}
+	// A view or procedure altered a minute ago is why the query has a new plan
+	// (docs/troubleshooting-review-views.md, item 2): harvest the default trace first, as the database
+	// page and What changed? do, so the change log below has it. A trace that cannot be read leaves the
+	// log as the last harvest left it, and so does a harvest that cannot be kept: the events are an
+	// extra, the page is not.
+	hctx, cancel := context.WithTimeout(ctx, queryHarvestTime)
+	if hf, err := collect.ReadTraceHarvest(hctx, db); err == nil {
+		_, _ = s.harvestSchemaChanges(ctx, serverID, hf)
+	}
+	cancel()
 	// kakapo's own changes to its tables split the verdict (docs/phase5q-contract.md, decision 3): the
 	// change log over the query's 7-day window, with a day to spare.
 	if f.Changes, err = s.store.ListChangesSince(ctx, serverID, d.Name, f.ServerNow.Add(-8*24*time.Hour)); err != nil {

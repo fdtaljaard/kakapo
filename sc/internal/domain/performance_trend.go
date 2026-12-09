@@ -367,6 +367,11 @@ func trendFigure(id, label, value string, ratio float64, up, down, same, usual s
 			x.Tone = TrendBetter
 		}
 	}
+	// Inside the band it is the same: "As usual", without a percent that reads like a change.
+	if word == same {
+		x.Change = strings.ToUpper(same[:1]) + same[1:]
+		return x
+	}
 	x.Change = sign + n0(abs(pct)) + "%: " + word
 	return x
 }
@@ -402,7 +407,8 @@ func trendDates(ds []time.Time) string {
 }
 
 func moverVerdict(m PlanMoverFact) string {
-	return TuningVerdict(m.BeforeRuns, m.NowRuns, safeDiv(float64(m.BeforeCPU), float64(m.BeforeRuns)), safeDiv(float64(m.NowCPU), float64(m.NowRuns)))
+	// CPU per run in ms, as TuningVerdict's floor on the total needs it (the facts are in microseconds).
+	return TuningVerdict(m.BeforeRuns, m.NowRuns, safeDiv(float64(m.BeforeCPU), float64(m.BeforeRuns))/1000, safeDiv(float64(m.NowCPU), float64(m.NowRuns))/1000)
 }
 
 // trendMovers: every query that got faster or slower with its new plan, the CPU a day it saves or

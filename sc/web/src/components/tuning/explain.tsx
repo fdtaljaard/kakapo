@@ -105,7 +105,7 @@ export function Tiles({ tiles }: { tiles: TuningTile[] }) {
           <span className="text-xs text-muted-foreground">{t.label}</span>
           <div className="flex flex-wrap items-baseline gap-x-2">
             <span className="text-lg font-semibold tabular-nums">{tileValue(t, t.now, t.nowText)}</span>
-            {t.pct !== null && <span className={cn("text-sm font-medium tabular-nums", toneText[t.tone])}>{signedPct(t.pct)}</span>}
+            {t.pct !== null && t.tone !== "same" && <span className={cn("text-sm font-medium tabular-nums", toneText[t.tone])}>{signedPct(t.pct)}</span>}
           </div>
           <span className="text-xs text-muted-foreground tabular-nums">was {tileValue(t, t.before, t.beforeText)}</span>
           {t.words && <span className={cn("text-xs break-words", t.now === null && "text-muted-foreground")}>{t.words}</span>}

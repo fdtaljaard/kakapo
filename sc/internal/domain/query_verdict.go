@@ -38,10 +38,11 @@ type QueryPeriod struct {
 }
 
 // QueryEvent is something that happened to the query in the window: a plan SQL Server began to use,
-// statistics updated on a table its plans read, or a change kakapo made to one of those tables.
+// statistics updated on a table its plans read, a change kakapo made to one of those tables, or a
+// change someone else made to an object the query uses.
 type QueryEvent struct {
 	At     time.Time `json:"at"`   // UTC
-	Kind   string    `json:"kind"` // plan, statistics, change
+	Kind   string    `json:"kind"` // plan, statistics, change, seen
 	PlanID int64     `json:"planId,omitempty"`
 	Text   string    `json:"text"`
 }
@@ -51,7 +52,162 @@ const (
 	QueryEventPlan       = "plan"
 	QueryEventStatistics = "statistics"
 	QueryEventChange     = "change"
+	// QueryEventSeen is a change made outside kakapo, seen on the server (phase 5f's harvest), to an
+	// object the query uses: "View dbo.Items altered by DOMAIN\jane on PC01 (SSMS)."
+	QueryEventSeen = "seen"
 )
+
+// qSeenEvents are the changes seen on the server, in the window, to an object the query uses
+// (docs/troubleshooting-review-views.md, item 2), oldest first: a view, function, procedure or table
+// its text names, the procedure it belongs to, a table its plans read, or an index of such a table. A
+// plan names the tables behind a view, not the view, so the text is where a view is found. A deploy
+// row gives one event for each of its lines that qualifies.
+func qSeenEvents(f QueryFacts, d QueryDetail, start time.Time) []QueryEvent {
+	tables := map[string]bool{}
+	for _, t := range d.Tables {
+		tables[strings.ToLower(t.Schema+"."+t.Table)] = true
+	}
+	uses := func(changeType, object string) bool {
+		obj := strings.ToLower(object)
+		switch changeType {
+		case "VIEW", changeTypeFunction:
+			return qTextNames(d.Text, object)
+		case "PROCEDURE":
+			return (d.ObjectName != "" && strings.EqualFold(object, d.ObjectName)) || qTextNames(d.Text, object)
+		case changeTypeTable:
+			return tables[obj] || qTextNames(d.Text, object)
+		case "INDEX":
+			if i := strings.LastIndex(obj, "."); i > 0 {
+				return tables[obj[:i]]
+			}
+		}
+		return false
+	}
+	out := []QueryEvent{}
+	for _, c := range f.Changes {
+		if c.Result != ChangeSeenOnServer || !strings.EqualFold(c.Database, f.Database) || c.ChangedAt.Before(start) {
+			continue
+		}
+		if c.ChangeType != ChangeTypeDeploy {
+			if uses(c.ChangeType, c.Object) {
+				out = append(out, QueryEvent{At: c.ChangedAt.UTC(), Kind: QueryEventSeen, Text: strings.TrimSuffix(c.Description, ".") + "."})
+			}
+			continue
+		}
+		// "Deploy by DOMAIN\build on BUILD01 (DacFx): 40 objects (...)", its events one per line.
+		who := c.Description
+		if i := strings.Index(who, ": "); i > 0 {
+			who = who[:i]
+		}
+		said := map[string]bool{}
+		for _, line := range strings.Split(c.Statement, "\n") {
+			changeType, object, ok := qDeployLine(line)
+			if !ok || said[line] || !uses(changeType, object) {
+				continue
+			}
+			said[line] = true
+			out = append(out, QueryEvent{At: c.ChangedAt.UTC(), Kind: QueryEventSeen, Text: line + " (" + qLowerFirst(who) + ")."})
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].At.Before(out[j].At) })
+	return out
+}
+
+// qDeployLine reads one line of a deploy row's statement, as SchemaChangeFact.line wrote it
+// ("View dbo.Items altered"): its change type and object.
+func qDeployLine(line string) (changeType, object string, ok bool) {
+	first, last := strings.Index(line, " "), strings.LastIndex(line, " ")
+	if first < 0 || last <= first {
+		return "", "", false
+	}
+	word := strings.ToLower(line[:first])
+	for _, t := range schemaObjectTypes {
+		if t.word == word {
+			return t.changeType, line[first+1 : last], true
+		}
+	}
+	return "", "", false
+}
+
+// qTextNames says whether a statement's text names an object ("schema.name", or a bare name): the
+// name as a whole identifier, with or without brackets, after its schema anywhere, or bare after
+// FROM, JOIN, APPLY, EXEC, INTO or UPDATE. A name after another schema is another object. Known
+// limits: a name in a comment or a string counts, and a bare name after a comma (FROM a, b) does not.
+func qTextNames(text, object string) bool {
+	schema, name := "", strings.ToLower(object)
+	if i := strings.LastIndex(name, "."); i >= 0 {
+		schema, name = name[:i], name[i+1:]
+	}
+	if name == "" || name == "?" {
+		return false
+	}
+	norm := strings.ToLower(strings.NewReplacer("[", "", "]", "", `"`, "").Replace(text))
+	for from := 0; from < len(norm); {
+		i := strings.Index(norm[from:], name)
+		if i < 0 {
+			return false
+		}
+		i += from
+		from = i + 1
+		if end := i + len(name); end < len(norm) && qIdentByte(norm[end]) {
+			continue
+		}
+		if i == 0 || qIdentByte(norm[i-1]) {
+			continue
+		}
+		if norm[i-1] != '.' {
+			// A bare name counts only where an object is named: a view called Status is not the column
+			// Status of another table.
+			if qObjectKeywords[qWordBefore(norm, i)] {
+				return true
+			}
+			continue
+		}
+		k := i - 1
+		for k > 0 && qIdentByte(norm[k-1]) {
+			k--
+		}
+		if q := norm[k : i-1]; q == "" || schema == "" || q == schema {
+			return true
+		}
+	}
+	return false
+}
+
+// qSeenShort is a seen event without who made it: "view dbo.X altered" from "View dbo.X altered by
+// DOMAIN\jane on PC01 (SSMS)." or from a deploy's "View dbo.X altered (deploy by ...).".
+func qSeenShort(text string) string {
+	s := strings.TrimSuffix(text, ".")
+	if i := strings.Index(s, " by "); i > 0 {
+		s = s[:i]
+	}
+	if i := strings.Index(s, " ("); i > 0 {
+		s = s[:i]
+	}
+	return qLowerFirst(s)
+}
+
+// qObjectKeywords are the words a bare object name follows in a statement.
+var qObjectKeywords = map[string]bool{"from": true, "join": true, "apply": true, "exec": true, "execute": true, "into": true, "update": true}
+
+// qWordBefore is the word that ends before position i of a lowered text, white space skipped.
+func qWordBefore(norm string, i int) string {
+	end := i
+	for end > 0 && (norm[end-1] == ' ' || norm[end-1] == '\t' || norm[end-1] == '\r' || norm[end-1] == '\n') {
+		end--
+	}
+	start := end
+	for start > 0 && qIdentByte(norm[start-1]) {
+		start--
+	}
+	return norm[start:end]
+}
+
+// qIdentByte says whether a byte can be part of a T-SQL identifier: a letter, a digit, _ @ # $, or
+// any byte of a character outside ASCII.
+func qIdentByte(b byte) bool {
+	return b >= 0x80 || b == '_' || b == '@' || b == '#' || b == '$' || (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+}
 
 // qOwnChanges are kakapo's own changes (not seen on the server) to the tables the plans read, in
 // the window, oldest first: an index fix's object is "schema.table.index", the statistics fix's
@@ -167,9 +323,14 @@ func qQueryEvents(f QueryFacts, d QueryDetail) []QueryEvent {
 	for _, c := range qOwnChanges(f, d, start) {
 		out = append(out, QueryEvent{At: c.ChangedAt.UTC(), Kind: QueryEventChange, Text: "kakapo: " + strings.TrimSuffix(c.Description, ".") + "."})
 	}
+	out = append(out, qSeenEvents(f, d, start)...)
 	sort.SliceStable(out, func(i, j int) bool {
 		if !out[i].At.Equal(out[j].At) {
 			return out[i].At.Before(out[j].At)
+		}
+		// At the same moment the change comes before the plan it caused.
+		if pi, pj := out[i].Kind == QueryEventPlan, out[j].Kind == QueryEventPlan; pi != pj {
+			return pj
 		}
 		return out[i].Text < out[j].Text
 	})
@@ -260,21 +421,41 @@ func qQueryVerdict(f QueryFacts, d QueryDetail) *QueryVerdict {
 		at += " (kakapo: " + qLowerFirst(short) + ")"
 	}
 	switch v.Verdict {
-	case VerdictFaster, VerdictSlower, VerdictSame:
+	case VerdictFaster, VerdictSlower, VerdictSame, VerdictSmall:
 		v.Headline = fmt.Sprintf("Each run now takes %s. Before %s it took %s.", QueryDuration(v.Now.AvgDurationMs), at, QueryDuration(v.Before.AvgDurationMs))
 	default:
 		v.Headline = fmt.Sprintf("Since %s it ran %s: too few runs to compare with before.", at, plural(v.Now.Runs, "time", "times"))
 	}
+	// The last change made outside kakapo to something the query uses, before the plan began: a view
+	// altered by hand. kakapo's own change, when there is one, comes first.
+	seen := ""
+	for _, e := range v.Changed {
+		if e.Kind == QueryEventSeen {
+			seen = qSeenShort(e.Text) + ", " + qServerClock(e.At, f)
+		}
+	}
 	switch vd := v.Verdict; {
+	case vd == VerdictSmall:
+		v.ToDo = fmt.Sprintf("Nothing: over %s the difference adds up to %s of CPU, too small to matter.",
+			plural(v.Now.Runs, "run", "runs"), QueryDuration(TuningTotalMs(v.Now.Runs, v.Before.AvgCPUMs, v.Now.AvgCPUMs)))
+		// Slower per run is worth a second look once the runs add up.
+		if v.Now.AvgCPUMs > v.Before.AvgCPUMs {
+			v.ToDo += fmt.Sprintf(" Each run does cost more than before: when that adds up to %s, this page says Slower.", QueryDuration(TuningMinTotalMs))
+		}
 	case vd == VerdictFaster:
 		v.ToDo = fmt.Sprintf("Nothing: it uses %s of CPU a run now, against %s before. If it gets slower again, it comes back on the Performance card.",
 			QueryDuration(v.Now.AvgCPUMs), QueryDuration(v.Before.AvgCPUMs))
 	case vd == VerdictSlower && change != "":
 		v.ToDo = "It got slower after that change. How it works below says why; the change log has its rollback, when it has one."
+	case vd == VerdictSlower && seen != "":
+		v.ToDo = fmt.Sprintf("It got slower after a change to something it uses (%s). Look at that change first: a plan from before it may no longer fit, "+
+			"so forcing one may not work. How it works below says where the cost is now.", seen)
 	case vd == VerdictSlower:
 		v.ToDo = fmt.Sprintf("It got slower when SQL Server began to use plan %d. How it works below says why, and whether a faster plan can be forced.", active.PlanID)
 	case vd == VerdictSame && change != "":
 		v.ToDo = "That change did not change its cost. How it works below says where its cost is."
+	case vd == VerdictSame && seen != "":
+		v.ToDo = fmt.Sprintf("The change to something it uses (%s) did not change its cost. How it works below says where its cost is.", seen)
 	case vd == VerdictSame:
 		v.ToDo = "The new plan did not change its cost. How it works below says where its cost is."
 	default:

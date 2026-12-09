@@ -202,6 +202,7 @@ SELECT @found,
        @loadError, @missingError,
        @rcsi, @cpuError,
        @now, DATEPART(TZOFFSET, SYSDATETIMEOFFSET()),
+       (SELECT CONVERT(int, value_in_use) FROM sys.configurations WHERE name = N'optimize for ad hoc workloads'),
        ` + liveColumns + `;
 SELECT wait_type, wait_ms, signal_ms, tasks, max_ms FROM @waits ORDER BY wait_ms DESC;
 SELECT ` + openTransactionColumns + ` FROM @open ORDER BY started, session_id;
@@ -515,7 +516,7 @@ func readPerformanceInstance(ctx context.Context, db *sql.DB, database string, f
 		state, waitsErr, countersErr, transErr   sql.NullString
 		loadErr, missingErr, cpuErr              sql.NullString
 		started                                  sql.NullTime
-		uptime                                   sql.NullInt32
+		uptime, adHoc                            sql.NullInt32
 		deadlocks, batches, compiles, recompiles int64
 		live                                     liveRow
 	)
@@ -526,7 +527,7 @@ func readPerformanceInstance(ctx context.Context, db *sql.DB, database string, f
 		&transErr,
 		&loadErr, &missingErr,
 		&rcsi, &cpuErr,
-		&f.ServerNow, &f.UTCOffsetMinutes}, live.dest()...)...); err != nil {
+		&f.ServerNow, &f.UTCOffsetMinutes, &adHoc}, live.dest()...)...); err != nil {
 		return fmt.Errorf("read the performance facts of %s: %w", database, err)
 	}
 	if !found {
@@ -538,6 +539,10 @@ func readPerformanceInstance(ctx context.Context, db *sql.DB, database string, f
 		f.StartedAt = naive(started.Time)
 	}
 	f.UptimeHours = int(uptime.Int32)
+	if adHoc.Valid {
+		on := adHoc.Int32 != 0
+		f.AdHocOn = &on
+	}
 	f.WaitsError = waitsErr.String
 	f.Deadlocks, f.Batches, f.Compiles, f.Recompiles, f.CountersError = deadlocks, batches, compiles, recompiles, countersErr.String
 	f.TransactionsError = transErr.String

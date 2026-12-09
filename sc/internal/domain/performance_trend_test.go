@@ -45,6 +45,9 @@ func trendFacts() PerformanceFacts {
 			// The same cost: not a mover.
 			{QueryHash: "0x03", Since: time.Date(2026, 11, 2, 8, 0, 0, 0, time.UTC), Minutes: 7 * 1440, BeforeRuns: 100, BeforeCPU: 100 * 1000,
 				NowRuns: 100, NowCPU: 100 * 1050, Text: "SELECT 1 FROM DocumentDetail"},
+			// 15 times the CPU per run, but 0.1 ms against 1.5 ms over 240 runs is a third of a second: too small, not a mover.
+			{QueryHash: "0x04", Since: time.Date(2026, 11, 4, 13, 0, 0, 0, time.UTC), Minutes: 120, BeforeRuns: 131, BeforeCPU: 131 * 100,
+				NowRuns: 240, NowCPU: 240 * 1500, Text: "SELECT COUNT(*) FROM dbo.SmallView"},
 		},
 		Changed: []ChangedObjectFact{
 			{Schema: "dbo", Name: "PickSequence", Type: "P", Created: time.Date(2026, 2, 18, 9, 0, 0, 0, time.UTC), Modified: time.Date(2026, 11, 3, 17, 54, 0, 0, time.UTC)},
@@ -73,7 +76,7 @@ func TestPerformanceTrend(t *testing.T) {
 		got = append(got, f.Label+"="+f.Value+" "+f.Change+" ("+f.Usual+") "+f.Tone)
 	}
 	want := []string{
-		"Work asked (queries an hour)=180,000 +20%: as usual (usual 150,000 to 150,000) same",
+		"Work asked (queries an hour)=180,000 As usual (usual 150,000 to 150,000) same", // inside the band: no percent
 		"CPU per query=6.0 ms −73%: cheaper (usual 22.0 ms to 22.0 ms) better",
 		"Queries waiting (threads)=0.5 −93%: less waiting (usual 7.0 to 7.0) better",
 	}

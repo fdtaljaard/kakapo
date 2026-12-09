@@ -646,6 +646,10 @@ function ClockSections({
   onApply?: (f: Finding) => void
   investigate?: (f: Finding) => { label?: string; to: string } | undefined
 }) {
+  // Only what needs attention shows at first: Critical, High and Medium. Low and Info are the smaller
+  // things, folded behind one switch that the browser remembers. The severity is judged by the checks;
+  // the screen only folds. Checks that could not run are in the checks list below and never fold.
+  const [everything, setEverything] = useState(() => localStorage.getItem(showSmallerKey) === "1")
   if (findings.length === 0) {
     return (
       <section className="grid gap-3" aria-label="Findings">
@@ -656,20 +660,50 @@ function ClockSections({
       </section>
     )
   }
-  return clockHeadings.map(({ clock, title }) => {
-    const group = findings.filter((f) => (f.clock ?? "since-restart") === clock)
-    if (group.length === 0) return null
-    const heading = clock === "since-restart" && startedAt ? `${title} (${formatUptime(startedAt)})` : title
-    return (
-      <section key={clock} className="grid gap-3" aria-label={title}>
-        <h2 className="font-medium">{heading}</h2>
-        {group.map((f, i) => (
-          <FindingCard key={`${f.checkId}/${f.object}/${i}`} finding={f} onApply={onApply} investigate={investigate?.(f)} />
-        ))}
-      </section>
-    )
-  })
+  const smaller = findings.filter(isSmaller).length
+  const shown = everything ? findings : findings.filter((f) => !isSmaller(f))
+  const flip = () => {
+    localStorage.setItem(showSmallerKey, everything ? "0" : "1")
+    setEverything(!everything)
+  }
+  return (
+    <>
+      {smaller > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed px-4 py-2 text-sm text-muted-foreground">
+          <span>
+            {everything
+              ? `Showing everything, with ${smaller} smaller ${smaller === 1 ? "thing" : "things"} that need no action now.`
+              : shown.length === 0
+                ? `Nothing here needs attention now. ${smaller} smaller ${smaller === 1 ? "thing is" : "things are"} folded away.`
+                : `Showing what needs attention. ${smaller} smaller ${smaller === 1 ? "thing is" : "things are"} folded away.`}
+          </span>
+          <button type="button" className="text-primary hover:underline" onClick={flip} aria-pressed={everything}>
+            {everything ? "Show only what needs attention" : "Show everything"}
+          </button>
+        </div>
+      )}
+      {clockHeadings.map(({ clock, title }) => {
+        const group = shown.filter((f) => (f.clock ?? "since-restart") === clock)
+        if (group.length === 0) return null
+        const heading = clock === "since-restart" && startedAt ? `${title} (${formatUptime(startedAt)})` : title
+        return (
+          <section key={clock} className="grid gap-3" aria-label={title}>
+            <h2 className="font-medium">{heading}</h2>
+            {group.map((f, i) => (
+              <FindingCard key={`${f.checkId}/${f.object}/${i}`} finding={f} onApply={onApply} investigate={investigate?.(f)} />
+            ))}
+          </section>
+        )
+      })}
+    </>
+  )
 }
+
+// showSmallerKey remembers the Performance card's switch in the browser.
+const showSmallerKey = "kakapo.showSmaller"
+
+// isSmaller: a finding of Low or Info severity, as its check ranked it.
+const isSmaller = (f: Finding) => f.severity === "Low" || f.severity === "Info"
 
 // This database's Query Store line from the overview, with Apply (the generic fix dialog, "query-store").
 // Without an overview (the first read, or the read after an apply) it says it is reading.
