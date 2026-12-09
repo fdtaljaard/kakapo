@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"time"
 
 	"sqlmonitor/internal/collect"
@@ -168,6 +169,7 @@ func (s *Service) PreviewFixWithOptions(ctx context.Context, serverID int64, dbN
 		}
 		defer fc.db.Close()
 		warnNoChangeLog(ctx, fc.db, fixID, &fc.preview)
+		fc.preview.Token = domain.PreviewToken(fixID, fc.preview)
 		return fc.preview, nil
 	}
 	g, err := s.prepareGenericFix(ctx, serverID, dbName, fixID, options)
@@ -177,6 +179,7 @@ func (s *Service) PreviewFixWithOptions(ctx context.Context, serverID int64, dbN
 	defer g.db.Close()
 	// docs/phase5w-contract.md, B7: while kakapo's change log is not on the server, every preview says so.
 	warnNoChangeLog(ctx, g.db, fixID, &g.preview)
+	g.preview.Token = domain.PreviewToken(fixID, g.preview)
 	return g.preview, nil
 }
 
@@ -210,6 +213,32 @@ func (s *Service) ApplyFix(ctx context.Context, serverID int64, dbName, fixID st
 // applied (docs/phase4f-contract.md) returns at once with Pending and its RunID: its apply runs in
 // the background and FixRunStatus has the outcome.
 func (s *Service) ApplyFixWithOptions(ctx context.Context, serverID int64, dbName, fixID string, options map[string]string) (domain.FixResult, error) {
+	return s.applyFix(ctx, serverID, dbName, fixID, options, nil)
+}
+
+// ApplyPreviewedFix is the apply behind the page's Apply button, and the only one the API offers
+// (docs/architecture-review-2026-12-09.md, 5.2): it runs the change only when it is the change the
+// preview showed. token is the preview's Token. Without one nothing is read or run (KindInvalid); when
+// the statement built now is not the one previewed, the server changed in between and nothing runs
+// (KindConflict): the page shows the preview again.
+func (s *Service) ApplyPreviewedFix(ctx context.Context, serverID int64, dbName, fixID string, options map[string]string, token string) (domain.FixResult, error) {
+	if strings.TrimSpace(token) == "" {
+		return domain.FixResult{}, newError(KindInvalid, "Apply needs the preview it was shown with: open the preview again.")
+	}
+	return s.applyFix(ctx, serverID, dbName, fixID, options, &token)
+}
+
+// checkPreviewToken compares the token of the preview the user saw with the preview built now; a nil
+// token is an apply that was not asked to check (ApplyFixWithOptions).
+func checkPreviewToken(fixID string, now domain.FixPreview, token *string) error {
+	if token == nil || *token == domain.PreviewToken(fixID, now) {
+		return nil
+	}
+	return newError(KindConflict, "The server changed since this preview was made, so the change shown is not the change that would run now. Nothing was changed: look at the preview again.")
+}
+
+// applyFix is the apply both entries share; token is nil when the preview is not checked.
+func (s *Service) applyFix(ctx context.Context, serverID int64, dbName, fixID string, options map[string]string, token *string) (domain.FixResult, error) {
 	if fixID == domain.FixQueryStore {
 		fc, err := s.prepareQueryStoreFix(ctx, serverID, dbName)
 		if err != nil {
@@ -217,6 +246,9 @@ func (s *Service) ApplyFixWithOptions(ctx context.Context, serverID int64, dbNam
 		}
 		preview := fc.preview
 		fc.db.Close()
+		if err := checkPreviewToken(fixID, preview, token); err != nil {
+			return domain.FixResult{}, err
+		}
 		res, err := s.ApplyQueryStoreFix(ctx, serverID, dbName)
 		if err != nil {
 			return domain.FixResult{}, err
@@ -227,6 +259,10 @@ func (s *Service) ApplyFixWithOptions(ctx context.Context, serverID int64, dbNam
 
 	g, err := s.prepareGenericFix(ctx, serverID, dbName, fixID, options)
 	if err != nil {
+		return domain.FixResult{}, err
+	}
+	if err := checkPreviewToken(fixID, g.preview, token); err != nil {
+		g.db.Close()
 		return domain.FixResult{}, err
 	}
 	if err := roomHeld(g.preview); err != nil {

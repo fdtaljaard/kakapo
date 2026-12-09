@@ -1,6 +1,8 @@
 package domain
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -42,6 +44,20 @@ type FixResult struct {
 	Pending   bool       `json:"pending,omitempty"`
 	RunID     string     `json:"runId,omitempty"`
 	StartedAt *time.Time `json:"startedAt,omitempty"`
+}
+
+// PreviewToken names what a preview said would run: the fix, the database, the statement and its
+// rollback, as a short hash (docs/architecture-review-2026-12-09.md, 5.2). Apply builds the statement
+// again from the server as it is then; when its token differs from the one the page sends back, the
+// server changed in between and the change shown is no longer the change that would run. The token
+// says nothing about who asked: anything that can preview can read it.
+func PreviewToken(fixID string, p FixPreview) string {
+	h := sha256.New()
+	for _, part := range []string{fixID, p.Database, p.Statement, p.Rollback} {
+		// The length first, so two parts can never be read as one split elsewhere.
+		fmt.Fprintf(h, "%d:%s", len(part), part)
+	}
+	return hex.EncodeToString(h.Sum(nil)[:12])
 }
 
 // Errors of BuildFix. Both mean there is nothing to apply: the API answers 404.

@@ -12,6 +12,11 @@ JSON field names are exactly as written here (camelCase). Dates are RFC 3339 UTC
 | `POST /api/servers/{id}/databases/{db}/query-store/preview` | no body | `200` `FixPreview`. Never changes anything. |
 | `POST /api/servers/{id}/databases/{db}/query-store/apply` | no body | `200` `FixResult`. Runs the preview's statement, reads the options back, writes a `change` row. |
 
+Since 2026-12-09 the `query-store/apply` route is gone: Query Store is applied as every fix is, with
+`POST .../fixes/query-store/apply` and body `{"token": "<the preview's token>"}`: `400` without a token, `409`
+when the statement that would run now is not the one that preview showed
+(docs/architecture-review-2026-12-09.md, 5.2).
+
 Errors: `{"error": "..."}` with `400` (bad id or name), `404` (server or database not found), `409` (nothing to
 apply, or the database cannot be fixed here, e.g. secondary replica), `502` (SQL Server unreachable or refused).
 `{db}` is the database name URL-encoded.

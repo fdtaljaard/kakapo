@@ -46,8 +46,11 @@ func TestRoutesRejectBadIDAndKeepSPA(t *testing.T) {
 	for _, c := range []struct{ method, path string }{
 		{http.MethodGet, "/api/servers/abc/databases"},
 		{http.MethodPost, "/api/servers/0/databases/x/query-store/preview"},
-		{http.MethodPost, "/api/servers/x/databases/x/query-store/apply"},
-		{http.MethodPost, "/api/servers/1/databases/%20/query-store/apply"},
+		{http.MethodPost, "/api/servers/x/databases/x/fixes/query-store/apply"},
+		{http.MethodPost, "/api/servers/1/databases/%20/fixes/query-store/apply"},
+		// An apply names the preview it was shown with (docs/architecture-review-2026-12-09.md, 5.2).
+		{http.MethodPost, "/api/servers/1/databases/x/fixes/query-store/apply"},
+		{http.MethodPost, "/api/servers/1/databases/x/fixes/kill-session/apply"},
 		{http.MethodGet, "/api/servers/abc/databases/x/overview"},
 		{http.MethodGet, "/api/servers/-1/databases/x/overview"},
 		{http.MethodGet, "/api/servers/1/databases/%20/overview"},

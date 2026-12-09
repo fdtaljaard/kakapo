@@ -40,6 +40,11 @@ backup here; see the script in the preview" and the fix is offered with `express
 `POST .../fixes/{fixId}/preview` and `.../apply` accept an optional JSON body `{"options": {"name": "value"}}`.
 Existing fixes ignore it. `FixPreview` gains:
 
+Since 2026-12-09 an apply also names the preview it was shown with: the preview answers with a `token`, and
+the apply body carries it (`{"options": {...}, "token": "..."}`). `400` without one, before anything is dialled;
+`409` when the statement that would run now is not the one that preview showed, with nothing run
+(docs/architecture-review-2026-12-09.md, 5.2).
+
 ```go
 Inputs  []FixInput        `json:"inputs,omitempty"`  // what the user may set; the preview was built with Options
 Options map[string]string `json:"options,omitempty"` // the values used, echoed so apply sends the same

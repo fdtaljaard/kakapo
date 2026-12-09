@@ -99,6 +99,11 @@ interface CardDetail { ...as before; fixes?: Fix[] }   // the fixes available on
 | `POST .../databases/{db}/fixes/{fixId}/preview` | `200` `FixPreview`; `404` unknown fix id or the finding did not fire (nothing to apply); `409` cannot be applied (secondary replica, database not online). Never writes. |
 | `POST .../databases/{db}/fixes/{fixId}/apply` | `200` `FixResult`; same errors; `502` when SQL Server refuses (the message names the permission: `ALTER SETTINGS` for server fixes, `ALTER` on the database for database fixes). Runs the previewed statement, reads the value back, writes a `change` row (object = the setting, type SETTING, description "{setting} on {server or database}: {current} -> {target}"). |
 
+Since 2026-12-09 an apply also names the preview it was shown with: the preview answers with a `token`, and
+the apply body carries it (`{"options": {...}, "token": "..."}`). `400` without one, before anything is dialled;
+`409` when the statement that would run now is not the one that preview showed, with nothing run
+(docs/architecture-review-2026-12-09.md, 5.2).
+
 Rules for every fix: the statement is built in `domain` from the read values, never from client input; the
 preview carries the rollback (the previous value as the same kind of statement); the apply re-reads and reports
 `verified`. The Query Store fix keeps its own preview/apply routes from phase 1 and is also reachable through the

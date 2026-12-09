@@ -286,11 +286,34 @@ func TestFixRoutes(t *testing.T) {
 			{path(99, "WarehouseLive", "update-statistics", action), 404},
 			{path(id, "WarehouseLive", "update-statistics", action), 502},
 		} {
-			rec := postPath(h, c.path)
+			// An apply carries the token of the preview it was shown with; with one, it answers as before.
+			body := ""
+			if action == "apply" {
+				body = `{"token": "of-a-preview"}`
+			}
+			req := httptest.NewRequest(http.MethodPost, c.path, strings.NewReader(body))
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
 			if rec.Code != c.code || !strings.Contains(rec.Body.String(), `"error"`) {
 				t.Errorf("POST %s: %d %s, want %d", c.path, rec.Code, rec.Body.String(), c.code)
 			}
 		}
+	}
+	// An apply without a token is refused before anything is looked up or dialled, whatever the fix
+	// (docs/architecture-review-2026-12-09.md, 5.2).
+	for _, fix := range []string{"auto-close", "query-store", "kill-session", "drop-everything"} {
+		for _, body := range []string{``, `{}`, `{"options": {"sessionId": "53"}}`, `{"token": "  "}`} {
+			req := httptest.NewRequest(http.MethodPost, path(id, "WarehouseLive", fix, "apply"), strings.NewReader(body))
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != 400 || !strings.Contains(rec.Body.String(), "open the preview again") {
+				t.Errorf("apply %s without a token (%q): %d %s, want 400", fix, body, rec.Code, rec.Body.String())
+			}
+		}
+	}
+	// The phase 1 apply route is gone: Query Store is applied as every fix is.
+	if rec := postPath(h, fmt.Sprintf("/api/servers/%d/databases/WarehouseLive/query-store/apply", id)); rec.Code != 404 {
+		t.Errorf("query-store/apply: %d %s, want 404", rec.Code, rec.Body.String())
 	}
 	if rec := postPath(h, path(id, "WarehouseLive", "nothing", "preview")); !strings.Contains(rec.Body.String(), `there is no fix named \"nothing\"`) {
 		t.Errorf("unknown fix message: %s", rec.Body.String())

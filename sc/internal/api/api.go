@@ -277,32 +277,24 @@ func Handler(svc *service.Service, ui fs.FS) http.Handler {
 		writeJSON(w, http.StatusOK, p)
 	})
 
-	mux.HandleFunc("POST /api/servers/{id}/databases/{db}/query-store/apply", func(w http.ResponseWriter, r *http.Request) {
-		id, name, err := serverAndDatabase(r)
-		if err != nil {
-			writeError(w, http.StatusBadRequest, err)
-			return
-		}
-		res, err := svc.ApplyQueryStoreFix(r.Context(), id, name)
-		if err != nil {
-			writeError(w, statusFor(err), err)
-			return
-		}
-		writeJSON(w, http.StatusOK, res)
-	})
+	// There is no query-store/apply route: Query Store is applied as every fix is, through
+	// fixes/query-store/apply with the preview's token (docs/architecture-review-2026-12-09.md, 5.2).
 
 	// The general fix pattern (docs/phase3c-contract.md): preview never writes; apply runs the
 	// previewed statement, reads the value back and logs the change. 404 for an unknown fix id or
 	// one whose finding did not fire, 409 when the database cannot be changed from here, 502 when
 	// SQL Server refuses. Both take an optional body {"options": {"name": "value"}} with what the
-	// user set in the preview (docs/phase3g-contract.md); fixes without inputs ignore it.
+	// user set in the preview (docs/phase3g-contract.md); fixes without inputs ignore it. Apply also
+	// needs {"token": "..."}, the token of the preview the user saw: 400 without it, before anything
+	// is read, and 409 when the change that would run now is not the one that preview showed
+	// (docs/architecture-review-2026-12-09.md, 5.2).
 	mux.HandleFunc("POST /api/servers/{id}/databases/{db}/fixes/{fixId}/preview", func(w http.ResponseWriter, r *http.Request) {
 		id, name, err := serverAndDatabase(r)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err)
 			return
 		}
-		options, err := fixOptions(w, r)
+		options, _, err := fixOptions(w, r)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err)
 			return
@@ -321,12 +313,12 @@ func Handler(svc *service.Service, ui fs.FS) http.Handler {
 			writeError(w, http.StatusBadRequest, err)
 			return
 		}
-		options, err := fixOptions(w, r)
+		options, token, err := fixOptions(w, r)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err)
 			return
 		}
-		res, err := svc.ApplyFixWithOptions(r.Context(), id, name, r.PathValue("fixId"), options)
+		res, err := svc.ApplyPreviewedFix(r.Context(), id, name, r.PathValue("fixId"), options, token)
 		if err != nil {
 			writeError(w, statusFor(err), err)
 			return
@@ -448,29 +440,31 @@ func readJSON(w http.ResponseWriter, r *http.Request, v any) error {
 	return nil
 }
 
-// fixOptions reads the optional body of a fix preview or apply, {"options": {"name": "value"}}: nil
-// when there is no body.
-func fixOptions(w http.ResponseWriter, r *http.Request) (map[string]string, error) {
+// fixOptions reads the optional body of a fix preview or apply, {"options": {"name": "value"},
+// "token": "..."}: nil options and no token when there is no body. The token is the preview's, sent
+// back with an apply; a preview ignores it.
+func fixOptions(w http.ResponseWriter, r *http.Request) (map[string]string, string, error) {
 	if r.Body == nil {
-		return nil, nil
+		return nil, "", nil
 	}
 	defer r.Body.Close()
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
 	if err != nil {
-		return nil, errors.New("invalid request body: " + err.Error())
+		return nil, "", errors.New("invalid request body: " + err.Error())
 	}
 	if len(bytes.TrimSpace(raw)) == 0 {
-		return nil, nil
+		return nil, "", nil
 	}
 	var body struct {
 		Options map[string]string `json:"options"`
+		Token   string            `json:"token"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&body); err != nil {
-		return nil, errors.New("invalid request body: " + err.Error())
+		return nil, "", errors.New("invalid request body: " + err.Error())
 	}
-	return body.Options, nil
+	return body.Options, body.Token, nil
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

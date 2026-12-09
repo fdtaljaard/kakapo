@@ -17,8 +17,10 @@ export default defineConfig({
   },
   server: {
     // During development the Go backend runs on 7331 and Vite proxies the API to it.
+    // changeOrigin stays off (the string shorthand turns it on): the backend lets a request in only when its
+    // Origin names the Host it was sent to (internal/api/local.go), so the proxy must pass this page's Host on.
     proxy: {
-      "/api": "http://localhost:7331",
+      "/api": { target: "http://localhost:7331", changeOrigin: false },
     },
   },
 })

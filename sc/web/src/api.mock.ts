@@ -2536,7 +2536,28 @@ const featureMocks: FeatureMock[] = [
   mockChanges,
 ]
 
+// Every fix preview carries a token and every apply must send it back, as the backend has it
+// (docs/architecture-review-2026-12-09.md, 5.2): an apply without one is 400 before anything runs.
+const fixRoute = /\/fixes\/[^/]+\/(preview|apply)$/
+
 export async function mockRequest<T>(path: string, init?: RequestInit): Promise<T> {
+  const action = path.match(fixRoute)?.[1]
+  if (action === "apply") {
+    const token = init?.body ? (JSON.parse(String(init.body)) as { token?: string }).token : undefined
+    if (!token?.trim()) {
+      await delay(100)
+      throw new ApiError("Apply needs the preview it was shown with: open the preview again.", 400)
+    }
+  }
+  const answer = await mockRoute<unknown>(path, init)
+  if (action === "preview" && answer && typeof answer === "object") {
+    const statement = (answer as { statement?: string }).statement ?? ""
+    return { ...answer, token: `mock-${statement.length}` } as T
+  }
+  return answer as T
+}
+
+async function mockRoute<T>(path: string, init?: RequestInit): Promise<T> {
   await delay(500)
   const method = init?.method ?? "GET"
 

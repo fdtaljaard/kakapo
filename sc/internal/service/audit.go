@@ -20,8 +20,9 @@ import (
 
 // The change audit (docs/phase5w-contract.md), step one: the settings baseline on every read and around
 // every action (A2), and kakapo's own log of every action, a started row before the statement runs and an
-// ended row after (B1-B4). Every action enters through ApplyFixWithOptions or ApplyQueryStoreFix, which call
-// startAction after the preview checks and endAction when the apply returns (or a long run ends).
+// ended row after (B1-B4). Every action enters through applyFix (ApplyPreviewedFix from the API, with the
+// preview's token; ApplyFixWithOptions without one) or ApplyQueryStoreFix, which call startAction after the
+// preview checks and endAction when the apply returns (or a long run ends).
 
 const baselineTimeout = time.Minute
 

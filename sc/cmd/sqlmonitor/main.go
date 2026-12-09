@@ -80,7 +80,8 @@ func run(port int, dataDir string, openWindow bool) (err error) {
 	svc.SetAI(cred.NewKeys(installID)) // the AI provider key, in Credential Manager (docs/phase5y-contract.md)
 	presence := &api.Presence{}
 	svc.SetBusy(presence) // a long fix running in the background keeps the app up (docs/phase4f-contract.md)
-	srv := &http.Server{Handler: api.WithEvents(api.Handler(svc, web.Dist()), presence), ReadHeaderTimeout: 10 * time.Second}
+	// api.App has the guard around everything: nothing answers a request that is not from this machine's own page.
+	srv := &http.Server{Handler: api.App(svc, web.Dist(), presence), ReadHeaderTimeout: 10 * time.Second}
 
 	url := fmt.Sprintf("http://127.0.0.1:%d", port)
 	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))

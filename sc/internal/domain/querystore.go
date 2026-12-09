@@ -141,6 +141,10 @@ type FixPreview struct {
 	// (docs/sql-express-backups.md: the switch to FULL needs log backups).
 	Requires []FixRequirement `json:"requires,omitempty"`
 	Next     *FixNext         `json:"next,omitempty"`
+	// Token ties an apply to this preview (PreviewToken): the page sends it back with Apply, and the
+	// change runs only when the statement built then is the one shown here. Set by the service on the
+	// preview it answers with.
+	Token string `json:"token,omitempty"`
 }
 
 // FixRequirement is one thing a change needs in place, and whether it is.

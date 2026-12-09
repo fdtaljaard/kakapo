@@ -45,7 +45,7 @@ type Step =
 
 type Options = Record<string, string>
 type PreviewFn = (serverId: number, database: string, fixId: string, options?: Options) => Promise<FixPreview>
-type ApplyFn = (serverId: number, database: string, fixId: string, options?: Options) => Promise<FixResult>
+type ApplyFn = (serverId: number, database: string, fixId: string, options: Options | undefined, token: string) => Promise<FixResult>
 type RunFn = (serverId: number, database: string, runId: string) => Promise<FixRun>
 
 // Phase 4f: a long fix whose apply answered with a pending run: the run to poll, the preview it runs and
@@ -191,7 +191,8 @@ export function FixDialog({
     const applyStartedAt = Date.now()
     setStep({ kind: "preview", preview, applying: true, applyStartedAt })
     try {
-      const result = await applyFix(serverId, database, fixId, preview.options)
+      // The preview's token goes back with Apply: the change runs only when it is the one shown here.
+      const result = await applyFix(serverId, database, fixId, preview.options, preview.token ?? "")
       if (result.pending && result.runId) {
         // The fix runs in the background: stay in the applying state and poll the run.
         setPendingRun({ runId: result.runId, preview, startedAt: applyStartedAt })
@@ -200,7 +201,18 @@ export function FixDialog({
       setStep({ kind: "done", result, tookSeconds: (Date.now() - applyStartedAt) / 1000, options: preview.options })
       onApplied(result)
     } catch (e) {
-      setStep({ kind: "preview", preview, applying: false, error: (e as Error).message })
+      const error = (e as Error).message
+      // 409: the change cannot run as shown (the server changed since this preview, or something now
+      // holds it back). Show the preview as it is now, under the reason, so Apply is for what is on screen.
+      let shown = preview
+      if (e instanceof ApiError && e.status === 409) {
+        try {
+          shown = await previewFix(serverId, database, fixId, preview.options)
+        } catch {
+          // The reason stands; the old preview stays.
+        }
+      }
+      setStep({ kind: "preview", preview: shown, applying: false, error })
     }
   }
 

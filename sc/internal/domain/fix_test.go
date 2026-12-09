@@ -316,3 +316,31 @@ func TestServerFixPendingReconfigure(t *testing.T) {
 		t.Errorf("database fix: %q", p.Warnings)
 	}
 }
+
+// A preview's token is the same for the same change and differs when the fix, the database, the
+// statement or the rollback differs; what the preview only says (warnings) does not change it.
+func TestPreviewToken(t *testing.T) {
+	p := FixPreview{Database: "Shop", Statement: "ALTER DATABASE [Shop] SET AUTO_CLOSE OFF;", Rollback: "ALTER DATABASE [Shop] SET AUTO_CLOSE ON;"}
+	token := PreviewToken("auto-close", p)
+	if len(token) != 24 {
+		t.Fatalf("token %q: want 24 hex characters", token)
+	}
+	same := p
+	same.Warnings = []string{"a warning added after the statement was built"}
+	same.Token = "an earlier token"
+	if got := PreviewToken("auto-close", same); got != token {
+		t.Errorf("the same change gave %q, want %q", got, token)
+	}
+	for name, other := range map[string]string{
+		"another fix":       PreviewToken("auto-shrink", p),
+		"another database":  PreviewToken("auto-close", FixPreview{Database: "Shop2", Statement: p.Statement, Rollback: p.Rollback}),
+		"another statement": PreviewToken("auto-close", FixPreview{Database: p.Database, Statement: p.Statement + " ", Rollback: p.Rollback}),
+		"another rollback":  PreviewToken("auto-close", FixPreview{Database: p.Database, Statement: p.Statement, Rollback: ""}),
+		// The parts are not simply joined: moving text from one part to the next is another change.
+		"text moved between parts": PreviewToken("auto-close", FixPreview{Database: p.Database, Statement: p.Statement + p.Rollback, Rollback: ""}),
+	} {
+		if other == token {
+			t.Errorf("%s gave the same token", name)
+		}
+	}
+}

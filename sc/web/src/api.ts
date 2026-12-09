@@ -97,6 +97,9 @@ export interface FixPreview {
   // Why there is nothing to do, plainly, when changes is empty and nothing is wrong (kakapo's event session
   // is already installed); shown in place of the dialog's generic "Nothing to change" line.
   note?: string
+  // Ties an apply to this preview: Apply sends it back, and the change runs only when the statement built
+  // then is the one shown here (409 otherwise, and the dialog shows the new preview).
+  token?: string
   // Phase 5m: why Apply is held back although the change could run (a transaction left open in the
   // database); shown in place of Apply, Copy script stays.
   held?: string
@@ -825,8 +828,13 @@ export const api = {
   // apply sends the options the preview echoed. Without options nothing is sent, as before.
   previewFix: (serverId: number, database: string, fixId: string, options?: Record<string, string>) =>
     request<FixPreview>(`${fixPath(serverId, database, fixId)}/preview`, fixInit(options)),
-  applyFix: (serverId: number, database: string, fixId: string, options?: Record<string, string>) =>
-    request<FixResult>(`${fixPath(serverId, database, fixId)}/apply`, fixInit(options)),
+  // apply also sends the token of the preview the user saw: 400 without one, 409 when the change that
+  // would run now is not the one that preview showed.
+  applyFix: (serverId: number, database: string, fixId: string, options: Record<string, string> | undefined, token: string) =>
+    request<FixResult>(`${fixPath(serverId, database, fixId)}/apply`, {
+      method: "POST",
+      body: JSON.stringify(options ? { options, token } : { token }),
+    }),
   overview: (serverId: number, database: string) => request<Overview>(`${databasePath(serverId, database)}/overview`),
   // Read live; 404 for an unknown server, database or card id.
   cardDetail: (serverId: number, database: string, card: string) =>
