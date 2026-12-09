@@ -77,6 +77,7 @@ func run(port int, dataDir string, openWindow bool) (err error) {
 		return err
 	}
 	svc := service.New(st, cred.New(installID), version)
+	svc.SetAI(cred.NewKeys(installID)) // the AI provider key, in Credential Manager (docs/phase5y-contract.md)
 	presence := &api.Presence{}
 	svc.SetBusy(presence) // a long fix running in the background keeps the app up (docs/phase4f-contract.md)
 	srv := &http.Server{Handler: api.WithEvents(api.Handler(svc, web.Dist()), presence), ReadHeaderTimeout: 10 * time.Second}

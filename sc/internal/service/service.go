@@ -21,6 +21,8 @@ type Service struct {
 	loads *loadCache   // the load strip's comparisons (docs/phase5i-contract.md)
 	// version is kakapo's build stamp, for kakapo's own log of every action (docs/phase5w-contract.md, B3).
 	version string
+	// ai is the AI's key store and client options (docs/phase5y-contract.md); set by SetAI.
+	ai aiConfig
 }
 
 // New builds the service; version is the build stamp main sets (api.Version).

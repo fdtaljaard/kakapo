@@ -347,6 +347,7 @@ func Handler(svc *service.Service, ui fs.FS) http.Handler {
 	decisionsRoutes(mux, svc) // docs/phase5m-contract.md
 	memoryRoutes(mux, svc)    // docs/phase5v-contract.md
 	changesRoutes(mux, svc)   // docs/phase5w-contract.md
+	aiRoutes(mux, svc)        // docs/phase5y-contract.md
 
 	// Any other /api/ path is an unknown route, not a page of the UI.
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {

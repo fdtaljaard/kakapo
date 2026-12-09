@@ -3,6 +3,7 @@ import { Link } from "react-router-dom"
 
 import { Button } from "@/components/ui/button"
 import { useBuildVersion } from "@/lib/build-version"
+import { aiPath, skillsPath } from "@/lib/paths"
 import { cn } from "@/lib/utils"
 
 // The page column every screen after setup uses: 16 px gutters on a phone, at most 72rem wide, under
@@ -38,12 +39,23 @@ export function TopBar({ wide = false }: { wide?: boolean }) {
         <Link to="/" className="font-semibold tracking-tight hover:underline">
           kakapo
         </Link>
-        {version && (
-          <span title={`Build ${version}`}>
-            <span className="text-muted-foreground">Version </span>
-            <span className="font-mono font-medium">{versionLabel(version)}</span>
-          </span>
-        )}
+        <div className="flex items-center gap-4">
+          {/* Phase 5y: the app-wide AI settings and skills (docs/phase5y-contract.md) */}
+          <nav aria-label="kakapo settings" className="flex items-center gap-3">
+            <Link to={aiPath} className="hover:underline">
+              AI
+            </Link>
+            <Link to={skillsPath} className="hover:underline">
+              Skills
+            </Link>
+          </nav>
+          {version && (
+            <span title={`Build ${version}`}>
+              <span className="text-muted-foreground">Version </span>
+              <span className="font-mono font-medium">{versionLabel(version)}</span>
+            </span>
+          )}
+        </div>
       </div>
     </div>
   )

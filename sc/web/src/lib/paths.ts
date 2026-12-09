@@ -31,6 +31,10 @@ export const memoryPath = (serverId: number) => `${instancePath(serverId)}/memor
 export const memoryDatabasePath = (serverId: number, database: string) =>
   `${memoryPath(serverId)}/databases/${encodeURIComponent(database)}`
 
+// Phase 5y: the app-wide AI settings and the SQL agent's skills, outside any instance.
+export const aiPath = "/ai"
+export const skillsPath = "/skills"
+
 // Location state a Home tile sets, so the picker may go straight into the remembered database.
 // A direct URL to the picker carries no state and always shows the picker.
 export interface FromHome {

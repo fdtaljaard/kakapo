@@ -16,6 +16,8 @@ import { BlockingScreen } from "@/screens/blocking"
 import { QueryScreen } from "@/screens/query"
 import { TuningScreen } from "@/screens/tuning"
 import { SetupScreen } from "@/screens/setup"
+import { AIScreen } from "@/screens/ai"
+import { SkillsScreen } from "@/screens/skills"
 import { instancePath, type FromHome } from "@/lib/paths"
 
 export default function App() {
@@ -32,6 +34,8 @@ export default function App() {
       <Routes>
         <Route path="/" element={<HomeScreen />} />
         <Route path="/servers/new" element={<NewServer />} />
+        <Route path="/ai" element={<AIScreen />} />
+        <Route path="/skills" element={<SkillsScreen />} />
         {/* Phase 5x: every page under an instance shares the layout with the navigation tree. */}
         <Route path="/instances/:id" element={<InstanceLayout />}>
           <Route index element={<InstanceScreen />} />

@@ -216,6 +216,24 @@ var migrations = []string{
 	 FROM change
 	 WHERE coalesce(result, '') NOT IN ('recorded by hand', 'seen on the server')
 	 ORDER BY id;`,
+	// 15: the SQL agent's skills, insert-only, one row per version, and every AI call
+	// (docs/phase5y-contract.md). The API key is never in this file: it is in Credential Manager.
+	`CREATE SEQUENCE IF NOT EXISTS seq_skill START 1;
+	 CREATE SEQUENCE IF NOT EXISTS seq_skill_version START 1;
+	 CREATE TABLE IF NOT EXISTS skill_version (
+	   id INTEGER PRIMARY KEY DEFAULT nextval('seq_skill_version'),
+	   skill_id INTEGER NOT NULL, scope VARCHAR NOT NULL, server_id INTEGER, db_name VARCHAR,
+	   name VARCHAR NOT NULL, description VARCHAR NOT NULL, body VARCHAR NOT NULL, extra VARCHAR,
+	   made_by VARCHAR NOT NULL, note VARCHAR, removed BOOLEAN NOT NULL, created_at TIMESTAMP NOT NULL
+	 );
+	 CREATE SEQUENCE IF NOT EXISTS seq_ai_call START 1;
+	 CREATE TABLE IF NOT EXISTS ai_call (
+	   id INTEGER PRIMARY KEY DEFAULT nextval('seq_ai_call'),
+	   called_at TIMESTAMP NOT NULL, purpose VARCHAR NOT NULL, model VARCHAR NOT NULL,
+	   server_id INTEGER, db_name VARCHAR, rounds INTEGER NOT NULL,
+	   input_tokens BIGINT NOT NULL, output_tokens BIGINT NOT NULL,
+	   skills_read VARCHAR, skills_saved VARCHAR, question VARCHAR, answer VARCHAR, error VARCHAR
+	 );`,
 }
 
 // InstallID returns the id of this data file, made once on first use. Stored passwords are
