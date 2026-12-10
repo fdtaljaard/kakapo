@@ -2,6 +2,7 @@ package domain
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -1221,14 +1222,28 @@ func TestCardDetailJSONCheckdbRoom(t *testing.T) {
 	}
 }
 
-func TestBuildCardsWithStorage(t *testing.T) {
-	f := sfacts()
-	cards := BuildCards(nil, nil, &f, nil, nil, nil, nil)
-	if cards[2].ID != CardStorage || cards[2].Status != StatusGreen || len(cards[2].Facts) != 4 || cards[2].Verdict == "" {
-		t.Errorf("storage card %+v", cards[2])
+func TestStorageCardOfGoodFacts(t *testing.T) {
+	def, _ := FindCardDef(CardStorage)
+	c, _, _ := BuildStorageCard(sfacts(), def, nil, nil)
+	if c.ID != CardStorage || c.Status != StatusGreen || len(c.Facts) != 4 || c.Verdict == "" {
+		t.Errorf("storage card %+v", c)
 	}
-	if cards[0].Status != StatusGrey || cards[3].Status != StatusGrey {
-		t.Errorf("others grey: %+v %+v", cards[0], cards[3])
+}
+
+// The database page shows each card as the card's own page builds it, so a stored Room for CHECKDB
+// result must never change the card itself: it changes only STO10's line in the checks.
+func TestAStoredRoomNeverChangesTheStorageCard(t *testing.T) {
+	def, _ := FindCardDef(CardStorage)
+	for _, sev := range []Severity{SeverityInfo, SeverityHigh} {
+		room := &CheckdbRoom{Finding: Finding{CheckID: "STO10", Severity: sev}}
+		plain, plainFindings, plainChecks := BuildStorageCard(sfacts(), def, nil, nil)
+		with, withFindings, withChecks := BuildStorageCard(sfacts(), def, room, nil)
+		if !reflect.DeepEqual(plain, with) || !reflect.DeepEqual(plainFindings, withFindings) {
+			t.Errorf("%s: the card or its findings changed with a stored room:\n%+v\n%+v", sev, plain, with)
+		}
+		if len(plainChecks) != len(withChecks) {
+			t.Errorf("%s: %d checks without the room, %d with", sev, len(plainChecks), len(withChecks))
+		}
 	}
 }
 

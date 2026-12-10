@@ -40,17 +40,16 @@ func (s *Service) readSetupFacts(ctx context.Context, db *sql.DB, serverID int64
 	return f, nil
 }
 
-// setupDetail reads the Setup card of one database, keeps the read, and lists the fixes available
-// right now.
-func (s *Service) setupDetail(ctx context.Context, db *sql.DB, serverID int64, d domain.DatabaseStatus, def domain.CardDef) (domain.CardDetail, error) {
-	facts, err := s.readSetupFacts(ctx, db, serverID, &d)
+func init() { registerCard(domain.CardSetup, readSetupCard) }
+
+// readSetupCard reads the Setup card of one database and lists the fixes available right now. The
+// read fills in the database's Query Store state, which the database page returns.
+func readSetupCard(ctx context.Context, s *Service, r *cardRun, def domain.CardDef) (domain.CardDetail, error) {
+	facts, err := s.readSetupFacts(ctx, r.db, r.serverID, r.d)
 	if err != nil {
 		return domain.CardDetail{}, err
 	}
 	card, findings, checks := domain.BuildSetupCard(facts, def)
-	if _, err := s.store.InsertCardRead(ctx, serverID, d.Name, card, findings, checks); err != nil {
-		return domain.CardDetail{}, err
-	}
 	return domain.CardDetail{Card: card, Findings: findings, Checks: checks, Fixes: domain.AvailableFixes(facts, findings)}, nil
 }
 

@@ -17,11 +17,10 @@ import (
 const recentChanges = 10
 
 // Overview reads the database page now: the instance header, the one database and its Query Store
-// state (stored as a snapshot, as the database list does), its setup, backup, storage, upkeep and
-// performance and design facts (each card stored as a card read, the storage samples kept; neither the CHECKDB
-// room estimate nor the deadlock report is run here), the six cards about it and its latest changes,
-// with the changes made outside kakapo harvested from the default trace first, and the red flags
-// among the cards' findings.
+// state (stored as a snapshot, as the database list does), the six cards about it through the card
+// table (each kept as a card read when it changed, the storage samples kept; neither the CHECKDB room estimate nor the
+// deadlock report is run here) and its latest changes, with the changes made outside kakapo harvested
+// from the default trace first, and the red flags among the cards' findings.
 // A successful read also updates the server's last build, edition and check time.
 func (s *Service) Overview(ctx context.Context, serverID int64, dbName string) (domain.Overview, error) {
 	if strings.TrimSpace(dbName) == "" {
@@ -45,93 +44,50 @@ func (s *Service) Overview(ctx context.Context, serverID int64, dbName string) (
 		return domain.Overview{}, newError(KindNotFound, "there is no user database named %q on %s", dbName, srv.Name)
 	}
 	defer collect.HoldOpen(ctx, db, *d)()
-	setup, err := s.readSetupFacts(ctx, db, serverID, d)
-	if err != nil {
-		return domain.Overview{}, err
+	// The six cards, through the card table: each is read and built as its own page shows it, and
+	// kept as a card read. What one card read that another needs is shared in run.
+	run := &cardRun{db: db, serverID: serverID, d: d}
+	cards := make([]domain.Card, 0, len(domain.CardDefs))
+	details := map[domain.CardID]domain.CardDetail{}
+	// Every card's findings, for the red flags (docs/phase5i-contract.md, section 3): no new read. The
+	// Performance card's with DLK01's and BLK01's from the stored reports, as its page shows them.
+	all := map[domain.CardID][]domain.Finding{}
+	for _, def := range domain.CardDefs {
+		detail, err := s.readCard(ctx, run, def)
+		if err != nil {
+			return domain.Overview{}, err
+		}
+		cards = append(cards, detail.Card)
+		details[def.ID] = detail
+		all[def.ID] = withStoredReports(detail.Findings, detail.Deadlocks, detail.Blocking)
 	}
-	setupDef, _ := domain.FindCardDef(domain.CardSetup)
-	card, findings, checks := domain.BuildSetupCard(setup, setupDef)
-	// Every card's findings, for the red flags (docs/phase5i-contract.md, section 3): no new read.
-	all := map[domain.CardID][]domain.Finding{domain.CardSetup: findings}
-	if _, err := s.store.InsertCardRead(ctx, serverID, d.Name, card, findings, checks); err != nil {
-		return domain.Overview{}, err
+	// What the page reads beside the cards, from what they read. It stays here: opening one card does
+	// none of it.
+	storage, upkeep := domain.StorageFacts{}, domain.UpkeepFacts{}
+	if run.storage != nil {
+		storage = *run.storage
 	}
-	backups := readBackupFacts(ctx, db, *d)
-	// BAK04's fix follows the last CHECKDB run from the app (docs/phase4d-contract.md).
-	if backups.LastCheckdbRun, err = s.store.LastCheckdbRun(ctx, serverID, d.Name); err != nil {
-		return domain.Overview{}, err
+	if run.upkeep != nil {
+		upkeep = *run.upkeep
 	}
-	backupsDef, _ := domain.FindCardDef(domain.CardBackups)
-	card, findings, checks = domain.BuildBackupsCard(backups, backupsDef)
-	all[domain.CardBackups] = findings
-	if _, err := s.store.InsertCardRead(ctx, serverID, d.Name, card, findings, checks); err != nil {
-		return domain.Overview{}, err
-	}
-	storage := readStorageFacts(ctx, db, *d)
-	lastRoom, err := s.store.LastCheckdbRoom(ctx, serverID, d.Name)
-	if err != nil {
-		return domain.Overview{}, err
-	}
-	trend, err := s.storageTrend(ctx, serverID, d.Name, storage)
-	if err != nil {
-		return domain.Overview{}, err
-	}
-	storageDef, _ := domain.FindCardDef(domain.CardStorage)
-	card, findings, checks = domain.BuildStorageCard(storage, storageDef, lastRoom, trend)
-	all[domain.CardStorage] = findings
-	if _, err := s.store.InsertCardRead(ctx, serverID, d.Name, card, findings, checks); err != nil {
-		return domain.Overview{}, err
-	}
-	upkeep := readUpkeepFacts(ctx, db, *d)
-	s.chg02Facts(ctx, db, serverID, &upkeep)
-	upkeepDef, _ := domain.FindCardDef(domain.CardUpkeep)
-	card, findings, checks = domain.BuildUpkeepCard(upkeep, upkeepDef)
-	all[domain.CardUpkeep] = findings
-	if _, err := s.store.InsertCardRead(ctx, serverID, d.Name, card, findings, checks); err != nil {
-		return domain.Overview{}, err
-	}
-	// Phase 5x: the maintenance plan's colour for the navigation tree, from the same read the Upkeep card's
+	// Phase 5x: the maintenance plan's colour for the navigation tree, from the read the Upkeep card's
 	// row makes (docs/phase5x-contract.md).
 	var planStatus *domain.PlanStatus
-	if upkeep.Error == "" && upkeep.State == "ONLINE" {
-		plan := readUpkeepPlan(ctx, db, upkeep)
+	if plan := details[domain.CardUpkeep].MaintenancePlan; plan != nil {
 		planStatus = &plan.Summary
 	}
 	// The settings baseline beside the Upkeep read (docs/phase5w-contract.md, A2); it never fails the page.
 	s.takeBaseline(ctx, db, serverID, domain.BaselineRead, "")
-	// The changes made outside kakapo, from the same read of the default trace (docs/phase5f-contract.md).
+	// The changes made outside kakapo, from the Upkeep card's read of the default trace (docs/phase5f-contract.md).
 	window, err := s.harvestSchemaChanges(ctx, serverID, upkeep)
 	if err != nil {
 		return domain.Overview{}, err
 	}
-	performance := readPerformanceFacts(ctx, db, *d)
-	// QRY01's archive before an index, from the storage facts read above (no second read).
-	performance.GrowingCandidates = growingCandidatesOf(storage)
-	performanceDef, _ := domain.FindCardDef(domain.CardPerformance)
-	lastDeadlocks, err := s.store.LastDeadlockReport(ctx, serverID, d.Name)
-	if err != nil {
-		return domain.Overview{}, err
-	}
-	lastBlocking, err := s.store.LastBlockingHistory(ctx, serverID, d.Name)
-	if err != nil {
-		return domain.Overview{}, err
-	}
-	card, findings, checks = domain.BuildPerformanceCard(performance, performanceDef, lastDeadlocks, lastBlocking)
-	all[domain.CardPerformance] = withStoredReports(findings, lastDeadlocks, lastBlocking)
-	if _, err := s.store.InsertCardRead(ctx, serverID, d.Name, card, findings, checks); err != nil {
-		return domain.Overview{}, err
-	}
-	// The Design card (docs/phase5n-contract.md), with the last restore from the Backups read above.
-	design := readDesignFacts(ctx, db, *d, backups.LastRestore)
-	designDef, _ := domain.FindCardDef(domain.CardDesign)
-	card, findings, checks = domain.BuildDesignCard(design, designDef)
-	all[domain.CardDesign] = findings
-	if _, err := s.store.InsertCardRead(ctx, serverID, d.Name, card, findings, checks); err != nil {
-		return domain.Overview{}, err
-	}
-	// The decisions (docs/phase5m-contract.md): the row versioning read, the reports read above, kakapo's
+	// The decisions (docs/phase5m-contract.md): the row versioning read, the stored reports, kakapo's
 	// session from the instance read, and TempDB's room and TMP03 from the Storage card's facts.
-	decision, err := s.overviewRowVersioning(ctx, db, serverID, d.Name, info.XESession, storage, all[domain.CardStorage], lastBlocking, lastDeadlocks)
+	performance := details[domain.CardPerformance]
+	decision, err := s.overviewRowVersioning(ctx, db, serverID, d.Name, info.XESession, storage, all[domain.CardStorage],
+		performance.Blocking, performance.Deadlocks)
 	if err != nil {
 		return domain.Overview{}, err
 	}
@@ -154,7 +110,7 @@ func (s *Service) Overview(ctx context.Context, serverID int64, dbName string) (
 	return domain.Overview{
 		Instance:        info,
 		Database:        *d,
-		Cards:           domain.BuildCards(&setup, &backups, &storage, trend, &upkeep, &performance, &design),
+		Cards:           cards,
 		RecentChanges:   changes,
 		ChangeWindow:    window,
 		RedFlags:        domain.BuildRedFlags(all),

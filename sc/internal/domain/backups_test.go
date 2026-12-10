@@ -530,17 +530,13 @@ func TestCheckCatalogue(t *testing.T) {
 	}
 }
 
-func TestBuildCardsWithBackups(t *testing.T) {
+func TestBackupsCardOfGoodFacts(t *testing.T) {
 	f := facts("SIMPLE")
 	nightlyFulls(&f)
-	cards := BuildCards(nil, &f, nil, nil, nil, nil, nil)
-	if cards[0].ID != CardBackups || cards[0].Status != StatusGreen || cards[0].Verdict == "" || len(cards[0].Facts) != 4 {
-		t.Errorf("live backups card: %+v", cards[0])
-	}
-	for _, c := range cards[1:] {
-		if c.Status != StatusGrey || c.StatusText != "Not checked yet" {
-			t.Errorf("grey card %s: %+v", c.ID, c)
-		}
+	def, _ := FindCardDef(CardBackups)
+	c, _, _ := BuildBackupsCard(f, def)
+	if c.ID != CardBackups || c.Status != StatusGreen || c.Verdict == "" || len(c.Facts) != 4 {
+		t.Errorf("live backups card: %+v", c)
 	}
 	if def, ok := FindCardDef("backups"); !ok || def.Title != "Backups and data safety" {
 		t.Errorf("FindCardDef backups: %+v %v", def, ok)

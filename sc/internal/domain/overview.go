@@ -38,30 +38,24 @@ const (
 	ToneWorse  = "worse"
 )
 
-// CardDef is what a card is, before anything is read: its title, its question, and the line a
-// grey card shows about what it will show once its checks exist.
+// CardDef is what a card is, before anything is read: its title and its question. Every card has a
+// reader in the service's card table (service/cardreg.go), which reads and builds it.
 type CardDef struct {
 	ID       CardID
 	Title    string
 	Question string
-	Note     string
 }
 
 // CardDefs are the six cards, in the order the page shows them.
 var CardDefs = []CardDef{
-	{CardBackups, "Backups and data safety", "Could you lose data?",
-		"Full and log backups, CHECKDB, damaged pages and the worst-case data loss per database."},
-	{CardSetup, "Setup and configuration", "Is it set up the way it should be?", ""},
-	{CardStorage, "Storage and space", "Will it run out of room?",
-		"Free disk, file growth, log size, tempdb and the tables that only grow."},
-	{CardUpkeep, "Upkeep", "Is someone looking after it?",
-		"SQL Agent, failed jobs, index and statistics maintenance, and who is told about errors."},
-	{CardPerformance, "Performance", "Is it slow, and why?",
-		"Waits in plain English, CPU pressure, blocking, deadlocks and the costliest queries."},
+	{CardBackups, "Backups and data safety", "Could you lose data?"},
+	{CardSetup, "Setup and configuration", "Is it set up the way it should be?"},
+	{CardStorage, "Storage and space", "Will it run out of room?"},
+	{CardUpkeep, "Upkeep", "Is someone looking after it?"},
+	{CardPerformance, "Performance", "Is it slow, and why?"},
 	// Phase 5n (docs/phase5n-contract.md, section 1): design review answers whether the way the database
-	// is built costs anything; the note shows only while the card is grey.
-	{CardDesign, "Database design", "Does the way it is built cost you anything?",
-		"Foreign keys without an index, duplicate indexes and tables without a primary key, and later unused indexes and constraints SQL Server no longer trusts."},
+	// is built costs anything.
+	{CardDesign, "Database design", "Does the way it is built cost you anything?"},
 }
 
 // Fact is one labelled value on a card.
@@ -155,7 +149,7 @@ func (c Change) Entry() ChangeEntry {
 type Overview struct {
 	Instance      InstanceInfo   `json:"instance"`
 	Database      DatabaseStatus `json:"database"`
-	Cards         []Card         `json:"cards"`         // always six, in CardDefs order
+	Cards         []Card         `json:"cards"`         // always six, in CardDefs order, each as its own page builds it
 	RecentChanges []ChangeEntry  `json:"recentChanges"` // newest first
 	// ChangeWindow is the line under Recent changes (docs/phase5f-contract.md); nil when the
 	// instance could not be read.
@@ -181,41 +175,6 @@ func UptimeDays(startedAt, now time.Time) float64 {
 	return math.Round(d*10) / 10
 }
 
-// BuildCards answers the six cards about one database from what was read for them: Setup,
-// Backups, Storage, Upkeep, Performance and Database design (each grey, "Not checked yet", when nil);
-// the Storage card with storageTrend, the stored samples STO12 forecasts from (or nil).
-func BuildCards(setup *SetupFacts, backups *BackupFacts, storage *StorageFacts, storageTrend *DiskTrend, upkeep *UpkeepFacts,
-	performance *PerformanceFacts, design *DesignFacts) []Card {
-	cards := make([]Card, 0, len(CardDefs))
-	for _, def := range CardDefs {
-		switch {
-		case def.ID == CardSetup && setup != nil:
-			c, _, _ := BuildSetupCard(*setup, def)
-			cards = append(cards, c)
-		case def.ID == CardBackups && backups != nil:
-			c, _, _ := BuildBackupsCard(*backups, def)
-			cards = append(cards, c)
-		case def.ID == CardStorage && storage != nil:
-			// The last CHECKDB room result changes only STO10's line in the checks, never the card.
-			c, _, _ := BuildStorageCard(*storage, def, nil, storageTrend)
-			cards = append(cards, c)
-		case def.ID == CardUpkeep && upkeep != nil:
-			c, _, _ := BuildUpkeepCard(*upkeep, def)
-			cards = append(cards, c)
-		case def.ID == CardPerformance && performance != nil:
-			// The last deadlock report and blocking history change only DLK01's and BLK01's lines in the checks, never the card.
-			c, _, _ := BuildPerformanceCard(*performance, def, nil, nil)
-			cards = append(cards, c)
-		case def.ID == CardDesign && design != nil:
-			c, _, _ := BuildDesignCard(*design, def)
-			cards = append(cards, c)
-		default:
-			cards = append(cards, GreyCard(def))
-		}
-	}
-	return cards
-}
-
 // FindCardDef returns the definition of a card by its id.
 func FindCardDef(id CardID) (CardDef, bool) {
 	for _, def := range CardDefs {
@@ -224,13 +183,6 @@ func FindCardDef(id CardID) (CardDef, bool) {
 		}
 	}
 	return CardDef{}, false
-}
-
-// GreyCard is a card whose checks do not exist yet: "Not checked yet", with the line about what
-// it will show.
-func GreyCard(def CardDef) Card {
-	return Card{ID: def.ID, Title: def.Title, Question: def.Question, Status: StatusGrey,
-		StatusText: "Not checked yet", Facts: []Fact{}, Note: def.Note}
 }
 
 // unavailableReason says why Query Store cannot be changed on a database from here.

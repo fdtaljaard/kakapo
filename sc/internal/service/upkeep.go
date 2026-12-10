@@ -14,9 +14,10 @@ import (
 // statistics takes minutes (docs/phase3d-contract.md).
 const upkeepApplyTimeout = 10 * time.Minute
 
-// update-statistics is a long fix (docs/phase4f-contract.md): it joins the fix registry so it runs in
-// the background, with its preparation and apply unchanged.
+// The Upkeep card joins the card table. update-statistics is a long fix (docs/phase4f-contract.md): it
+// joins the fix registry so it runs in the background, with its preparation and apply unchanged.
 func init() {
+	registerCard(domain.CardUpkeep, readUpkeepCard)
 	registerLongFix(domain.FixUpdateStatistics,
 		func(ctx context.Context, s *Service, g *genericFix, def domain.FixDef, _ map[string]string) error {
 			return s.prepareUpkeepFix(ctx, g, def)
@@ -40,21 +41,18 @@ func readUpkeepFacts(ctx context.Context, db *sql.DB, d domain.DatabaseStatus) d
 	return f
 }
 
-// upkeepDetail reads the Upkeep card of one database, keeps the read, and lists the fixes
-// available right now.
-func (s *Service) upkeepDetail(ctx context.Context, db *sql.DB, serverID int64, d domain.DatabaseStatus, def domain.CardDef) (domain.CardDetail, error) {
-	facts := readUpkeepFacts(ctx, db, d)
-	s.chg02Facts(ctx, db, serverID, &facts)
+// readUpkeepCard reads the Upkeep card of one database and lists the fixes available right now, with
+// the Maintenance plan row (docs/phase5b-contract.md) from the operator and alerts state of the facts
+// just read.
+func readUpkeepCard(ctx context.Context, s *Service, r *cardRun, def domain.CardDef) (domain.CardDetail, error) {
+	facts := readUpkeepFacts(ctx, r.db, *r.d)
+	s.chg02Facts(ctx, r.db, r.serverID, &facts)
 	card, findings, checks := domain.BuildUpkeepCard(facts, def)
-	if _, err := s.store.InsertCardRead(ctx, serverID, d.Name, card, findings, checks); err != nil {
-		return domain.CardDetail{}, err
-	}
-	// The Maintenance plan row (docs/phase5b-contract.md), with the operator and alerts state of the
-	// facts just read.
 	if facts.Error == "" && facts.State == "ONLINE" {
-		plan := readUpkeepPlan(ctx, db, facts)
+		plan := readUpkeepPlan(ctx, r.db, facts)
 		facts.MaintenancePlan = &plan
 	}
+	r.upkeep = &facts
 	return domain.CardDetail{Card: card, Findings: findings, Checks: checks, Fixes: domain.AvailableUpkeepFixes(facts, findings),
 		MaintenancePlan: facts.MaintenancePlan}, nil
 }

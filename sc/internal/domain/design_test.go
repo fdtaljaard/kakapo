@@ -34,8 +34,7 @@ func TestDesignCatalogueAndDef(t *testing.T) {
 		c.Question != "Which foreign keys make deletes read a whole table?" || !strings.HasPrefix(c.ThenCheck, "Re-run: IDX14 gone for that key") {
 		t.Errorf("IDX14 %+v", c)
 	}
-	if designDef.Question != "Does the way it is built cost you anything?" ||
-		designDef.Note != "Foreign keys without an index, duplicate indexes and tables without a primary key, and later unused indexes and constraints SQL Server no longer trusts." {
+	if designDef.Question != "Does the way it is built cost you anything?" {
 		t.Errorf("design def %+v", designDef)
 	}
 	if def, _ := FindFixDef(FixCreateIndex); def.CheckID != "WRK03" {
@@ -317,13 +316,10 @@ func TestDesignDetailJSON(t *testing.T) {
 	}
 }
 
-func TestBuildCardsDesign(t *testing.T) {
-	f := dfacts()
-	cards := BuildCards(nil, nil, nil, nil, nil, nil, &f)
-	if cards[5].ID != CardDesign || cards[5].Status != StatusGreen || len(cards[5].Facts) != 6 {
-		t.Errorf("design card %+v", cards[5])
-	}
-	if cards := BuildCards(nil, nil, nil, nil, nil, nil, nil); cards[5].Status != StatusGrey || cards[5].StatusText != "Not checked yet" {
-		t.Errorf("grey design %+v", cards[5])
+func TestDesignCardOfGoodFacts(t *testing.T) {
+	def, _ := FindCardDef(CardDesign)
+	c, _, _ := BuildDesignCard(dfacts(), def)
+	if c.ID != CardDesign || c.Status != StatusGreen || len(c.Facts) != 6 {
+		t.Errorf("design card %+v", c)
 	}
 }

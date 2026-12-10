@@ -96,7 +96,8 @@ var migrations = []string{
 	   key   VARCHAR PRIMARY KEY,
 	   value VARCHAR NOT NULL
 	 );`,
-	// 4: every read of a live card, with its findings and check statuses (docs/phase3a-contract.md)
+	// 4: the reads of a live card, with their findings and check statuses (docs/phase3a-contract.md);
+	// since migration 16, one row per change
 	`CREATE SEQUENCE IF NOT EXISTS seq_card_read START 1;
 	 CREATE TABLE IF NOT EXISTS card_read (
 	   id INTEGER PRIMARY KEY DEFAULT nextval('seq_card_read'),
@@ -234,6 +235,12 @@ var migrations = []string{
 	   input_tokens BIGINT NOT NULL, output_tokens BIGINT NOT NULL,
 	   skills_read VARCHAR, skills_saved VARCHAR, question VARCHAR, answer VARCHAR, error VARCHAR
 	 );`,
+	// 16: a card read is stored only when it differs from the last one of that card
+	// (docs/architecture-review-2026-12-09.md, 5.4): fingerprint names what a read stored, and seen_at is
+	// when the card was last read and found as this row has it. Rows from before have neither: the next
+	// read of that card is stored once more.
+	`ALTER TABLE card_read ADD COLUMN IF NOT EXISTS fingerprint VARCHAR;
+	 ALTER TABLE card_read ADD COLUMN IF NOT EXISTS seen_at TIMESTAMP;`,
 }
 
 // InstallID returns the id of this data file, made once on first use. Stored passwords are

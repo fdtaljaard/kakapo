@@ -33,27 +33,31 @@ func readPerformanceFacts(ctx context.Context, db *sql.DB, d domain.DatabaseStat
 	return f
 }
 
-// performanceDetail reads the Performance card of one database and keeps the read. The detail
-// carries the last stored deadlock report and the last stored blocking history (docs/phase5d-contract.md),
-// each null before its first run; reading the card never reads the system_health session.
-func (s *Service) performanceDetail(ctx context.Context, db *sql.DB, serverID int64, d domain.DatabaseStatus, def domain.CardDef) (domain.CardDetail, error) {
-	facts := readPerformanceFacts(ctx, db, d)
-	if facts.Error == "" && facts.State == "ONLINE" && len(facts.TopQueries) > 0 {
-		// QRY01's archive before an index: the tables that only grow that nothing cleans up.
-		facts.GrowingCandidates = readGrowingCandidates(ctx, db, d.Name, facts.ServerNow)
+func init() { registerCard(domain.CardPerformance, readPerformanceCard) }
+
+// readPerformanceCard reads the Performance card of one database. The detail carries the last stored
+// deadlock report and the last stored blocking history (docs/phase5d-contract.md), each null before
+// its first run; reading the card never reads the system_health session.
+func readPerformanceCard(ctx context.Context, s *Service, r *cardRun, def domain.CardDef) (domain.CardDetail, error) {
+	facts := readPerformanceFacts(ctx, r.db, *r.d)
+	// QRY01's archive before an index: the tables that only grow that nothing cleans up. From the
+	// Storage facts when this request read them (the database page: no second read), else read for
+	// the queries the card found.
+	switch {
+	case r.storage != nil:
+		facts.GrowingCandidates = growingCandidatesOf(*r.storage)
+	case facts.Error == "" && facts.State == "ONLINE" && len(facts.TopQueries) > 0:
+		facts.GrowingCandidates = readGrowingCandidates(ctx, r.db, r.d.Name, facts.ServerNow)
 	}
-	last, err := s.store.LastDeadlockReport(ctx, serverID, d.Name)
+	last, err := s.store.LastDeadlockReport(ctx, r.serverID, r.d.Name)
 	if err != nil {
 		return domain.CardDetail{}, err
 	}
-	blocking, err := s.store.LastBlockingHistory(ctx, serverID, d.Name)
+	blocking, err := s.store.LastBlockingHistory(ctx, r.serverID, r.d.Name)
 	if err != nil {
 		return domain.CardDetail{}, err
 	}
 	card, findings, checks := domain.BuildPerformanceCard(facts, def, last, blocking)
-	if _, err := s.store.InsertCardRead(ctx, serverID, d.Name, card, findings, checks); err != nil {
-		return domain.CardDetail{}, err
-	}
 	// The create-index fix of each WRK03 finding, with its options (docs/phase4c-contract.md, part 3),
 	// and the archive fix of each QRY01 finding that says to archive before an index.
 	return domain.CardDetail{Card: card, Findings: findings, Checks: checks, Deadlocks: last, Blocking: blocking,

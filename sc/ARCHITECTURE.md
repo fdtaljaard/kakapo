@@ -41,6 +41,9 @@ facts into a card, findings or a page → `store` keeps what was read → JSON t
 5. **One writer.** Every insert, update or delete in `store` takes the store's one mutex. Migrations are a
    list in `store/store.go`, applied in order, once each, additive only. The audit tables (`baseline`,
    `baseline_read`, `action_log`) are append-only and a test asserts it; `skill_version` is insert-only too.
+   A card read is stored only when it differs from the last stored read of that card of that database
+   (`store.KeepCardRead`, by `domain.CardReadFingerprint` over everything a read stores); a read that is the
+   same moves that row's `seen_at` and adds nothing. No stored read is deleted.
 6. **No secret in the case file.** SQL passwords and the AI key go to Credential Manager through `cred`; the
    file keeps only a hint of the key.
 
@@ -114,6 +117,10 @@ sample is one request that answers when the sample is done.
 - **The fix dialog** (`components/fix-dialog.tsx`) has no per-fix code: it draws whatever the preview carries.
 - **A finding** is drawn by `components/finding-card.tsx` for every card; its Copy text is built in
   `lib/handover.ts`.
+- **The card page** (`screens/card.tsx`) is a frame, the same for every card: header, findings, checks, the
+  fix dialog. What one card adds is its kit, one file per card in `src/cards` (`CardKit` in `cards/kit.tsx`),
+  picked by the card's id in `cards/index.ts`. The frame names no card, fix or check, and a kit imports
+  nothing from the frame.
 - **The dev server** proxies `/api` to `localhost:7331` and must keep the page's `Host` (`changeOrigin: false`
   in `vite.config.ts`), or the guard of section 5 refuses its POSTs.
 
@@ -193,19 +200,28 @@ builders become one.
    random, or the preview token of section 4 refuses every Apply. `TestPreviewTokenLive` checks this on a
    real server.
 
-### 8.3 A card (as built; step 4 of the review replaces this with one table)
+### 8.3 A card
 
-Adding a card today touches all of these:
+One table on each side: `cardRegistry` in `service/cardreg.go` (card id to the function that reads and builds
+that card) and `cardKits` in `web/src/cards/index.ts` (card id to what its page adds). The card page and the
+database page both go through the first: `CardDetail` runs one reader, `Overview` loops over `domain.CardDefs`,
+and `readCard` is the only place a card read is stored.
 
-1. `domain/overview.go`: an entry in `CardDefs` (id, title, question).
+1. `domain/overview.go`: an entry in `CardDefs` (id, title, question). The order there is the order on the
+   database page.
 2. `domain/<card>.go`: the facts struct and `Build<Card>Card(facts, def)` returning the card, its findings and
    its check statuses; `domain/finding.go` for its checks, and a field on `CardDetail` if the card carries
    something of its own.
 3. `collect/<card>.go`: the reads.
-4. `service/card.go`: a `<card>Detail` method and a case in `CardDetail`'s switch.
-5. `service/overview.go`: the card's read, build and `InsertCardRead` in `Overview`.
-6. `web`: the card in `navCards` (`lib/nav-topics.ts`), its extras in `screens/card.tsx`, types in `api.ts`,
-   and the mocks.
+4. `service/<card>.go`: a reader, `read<Card>Card(ctx, s, run, def)`, registered in the file's `init` with
+   `registerCard`. It reads, builds and returns the `CardDetail`; it does not store. What another card or the
+   database page needs from this read goes on `cardRun` (the storage facts, the upkeep facts, the backup facts
+   read once), never a second read of the server.
+5. `web`: the card in `navCards` (`lib/nav-topics.ts`), a kit in `src/cards/<card>.tsx` and its line in
+   `cards/index.ts`, types in `api.ts`, and the mocks. A card with nothing of its own needs an empty kit.
+
+`TestEveryCardHasAReader` fails when a `CardDef` has no reader or a reader has no `CardDef`. In `web`,
+`cardKits` is typed by `CardID`, so a card without a kit does not compile.
 
 ### 8.4 A page
 
@@ -245,6 +261,7 @@ The loop (`ai/agent.go`) is not touched.
 | Everything | `go build ./...`, `go vet ./...`, `go test ./...`; in `web`: `npx tsc -b`, `npx oxlint` |
 | Judgement and statements | `domain` unit tests with fixed facts |
 | Routes | `api` tests against a real store and no SQL Server (a server that cannot be reached answers 502) |
+| Cards | Every card has a reader (`service/card_test.go`); a stored report never changes a card's colour (`domain`); a card read is stored only on change, also after the file is reopened and on a file that held reads before (`store/card_test.go`) |
 | The AI | `ai` and `service` tests against a stand-in for Anthropic on this machine; none reaches Anthropic. The loop's limits in `ai/agent_test.go`, rule 3 in `service/ai_tools_test.go`, the request pinned in `service/ai_pinned_test.go` |
 | A real server | Live tests in `collect` and `service`, skipped unless `SQLMONITOR_TEST_HOST` (and usually `SQLMONITOR_TEST_DB`) is set; each phase's own switch (`SQLMONITOR_TEST_5W`, `SQLMONITOR_TEST_TOKEN`, ...) is named in its test |
 | Screens without a server | Mock mode (section 6) |

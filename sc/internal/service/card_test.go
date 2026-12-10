@@ -2,10 +2,8 @@ package service
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"sqlmonitor/internal/domain"
@@ -47,22 +45,21 @@ func TestCardDetailRefusesBeforeReading(t *testing.T) {
 	}
 }
 
-func TestDetailWithoutChecks(t *testing.T) {
+// Every card has exactly one reader in the card table, and the table holds no card the page does not
+// have: a new card is a CardDef and a registerCard, and this fails until both exist.
+func TestEveryCardHasAReader(t *testing.T) {
 	for _, def := range domain.CardDefs {
-		got := detailWithoutChecks(def)
-		if got.Card.ID != def.ID || got.Findings == nil || len(got.Findings) != 0 || got.Checks == nil || len(got.Checks) != 0 {
-			t.Errorf("%s detail: %+v", def.ID, got)
+		if cardRegistry[def.ID] == nil {
+			t.Errorf("the %s card has no reader: registerCard it from its own file's init()", def.ID)
 		}
-		b, _ := json.Marshal(got)
-		if !strings.Contains(string(b), `"findings":[]`) || !strings.Contains(string(b), `"checks":[]`) {
-			t.Errorf("%s detail JSON: %s", def.ID, b)
+	}
+	for id := range cardRegistry {
+		if _, ok := domain.FindCardDef(id); !ok {
+			t.Errorf("a reader is registered for %q, which is not in domain.CardDefs", id)
 		}
-		if got.Card.Status != domain.StatusGrey || got.Card.StatusText != "Not checked yet" || got.Card.Note != def.Note {
-			t.Errorf("%s detail card: %+v", def.ID, got.Card)
-		}
-		if def.ID == domain.CardSetup && !strings.Contains(string(b), `"fixes":[]`) {
-			t.Errorf("setup detail JSON carries no fixes: %s", b)
-		}
+	}
+	if len(cardRegistry) != len(domain.CardDefs) {
+		t.Errorf("%d readers for %d cards", len(cardRegistry), len(domain.CardDefs))
 	}
 }
 

@@ -732,11 +732,11 @@ func TestSetupDetailJSON(t *testing.T) {
 	}
 }
 
-func TestBuildCardsWithSetup(t *testing.T) {
-	f := goodFacts()
-	cards := BuildCards(&f, nil, nil, nil, nil, nil, nil)
-	if cards[1].ID != CardSetup || cards[1].Status != StatusGreen || len(cards[1].Facts) != 4 {
-		t.Errorf("setup card %+v", cards[1])
+func TestSetupCardOfGoodFacts(t *testing.T) {
+	def, _ := FindCardDef(CardSetup)
+	c, _, _ := BuildSetupCard(goodFacts(), def)
+	if c.ID != CardSetup || c.Status != StatusGreen || len(c.Facts) != 4 {
+		t.Errorf("setup card %+v", c)
 	}
 }
 

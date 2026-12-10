@@ -76,7 +76,7 @@ func TestCardReadKeepsClock(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	id, err := st.InsertCardRead(ctx, 1, "WarehouseLive", domain.Card{ID: domain.CardPerformance, Status: domain.StatusAmber},
+	id, _, err := st.KeepCardRead(ctx, 1, "WarehouseLive", domain.Card{ID: domain.CardPerformance, Status: domain.StatusAmber},
 		[]domain.Finding{{CheckID: "PRS01", Severity: domain.SeverityHigh, Clock: domain.ClockNow}, {CheckID: "STO01", Severity: domain.SeverityLow}},
 		[]domain.CheckStatus{})
 	if err != nil {

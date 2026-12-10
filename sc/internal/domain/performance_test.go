@@ -2,6 +2,7 @@ package domain
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -893,14 +894,30 @@ func TestPerformanceDetailJSON(t *testing.T) {
 	}
 }
 
-func TestBuildCardsWithPerformance(t *testing.T) {
-	f := goodPerf()
-	cards := BuildCards(nil, nil, nil, nil, nil, &f, nil)
-	if cards[4].ID != CardPerformance || cards[4].Status != StatusGreen || len(cards[4].Facts) != 4 {
-		t.Errorf("performance card %+v", cards[4])
+func TestPerformanceCardOfGoodFacts(t *testing.T) {
+	def, _ := FindCardDef(CardPerformance)
+	c, _, _ := BuildPerformanceCard(goodPerf(), def, nil, nil)
+	if c.ID != CardPerformance || c.Status != StatusGreen || len(c.Facts) != 4 {
+		t.Errorf("performance card %+v", c)
 	}
-	if cards := BuildCards(nil, nil, nil, nil, nil, nil, nil); cards[4].Status != StatusGrey || cards[4].StatusText != "Not checked yet" {
-		t.Errorf("no facts %+v", cards[4])
+}
+
+// The database page shows each card as the card's own page builds it, so a stored deadlock report or
+// blocking history must never change the card itself: it changes only DLK01's and BLK01's lines in the
+// checks.
+func TestStoredReportsNeverChangeThePerformanceCard(t *testing.T) {
+	def, _ := FindCardDef(CardPerformance)
+	deadlocks := &DeadlockReport{Days: 7, Total: 3, Findings: []Finding{{CheckID: "DLK01", Severity: SeverityHigh, Object: "dbo.A and dbo.B"}}}
+	blocking := &BlockingHistory{Days: 7, ThresholdSeconds: 5, Findings: []Finding{{CheckID: "BLK01", Severity: SeverityHigh, Object: "dbo.A"}}}
+	for name, f := range map[string]PerformanceFacts{"good": goodPerf(), "not read": {Database: "Shop", State: "ONLINE", Error: "no"}} {
+		plain, plainFindings, plainChecks := BuildPerformanceCard(f, def, nil, nil)
+		with, withFindings, withChecks := BuildPerformanceCard(f, def, deadlocks, blocking)
+		if !reflect.DeepEqual(plain, with) || !reflect.DeepEqual(plainFindings, withFindings) {
+			t.Errorf("%s: the card or its findings changed with stored reports:\n%+v\n%+v", name, plain, with)
+		}
+		if len(plainChecks) != len(withChecks) {
+			t.Errorf("%s: %d checks without the reports, %d with", name, len(plainChecks), len(withChecks))
+		}
 	}
 }
 

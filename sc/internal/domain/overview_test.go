@@ -46,28 +46,20 @@ func wantFacts(t *testing.T, c Card, want ...string) {
 	}
 }
 
-func TestBuildCardsOrderAndGreyCards(t *testing.T) {
-	cards := BuildCards(nil, nil, nil, nil, nil, nil, nil)
+func TestCardDefsOrder(t *testing.T) {
 	wantIDs := []CardID{CardBackups, CardSetup, CardStorage, CardUpkeep, CardPerformance, CardDesign}
-	for i, c := range cards {
-		if c.ID != wantIDs[i] || c.Title == "" || c.Question == "" {
-			t.Errorf("card %d: %+v", i, c)
-		}
-		if c.ID == CardSetup {
-			if c.Status != StatusGrey || c.StatusText != "Not checked yet" {
-				t.Errorf("setup without facts: %+v", c)
-			}
-			continue
-		}
-		if c.Status != StatusGrey || c.StatusText != "Not checked yet" || c.Verdict != "" || c.AsOf != nil ||
-			c.ToDo+c.ForClientIT+c.Fixable != 0 || c.Facts == nil || len(c.Facts) != 0 || c.Note == "" {
-			t.Errorf("grey card %s: %+v", c.ID, c)
+	if len(CardDefs) != len(wantIDs) {
+		t.Fatalf("%d cards, want %d", len(CardDefs), len(wantIDs))
+	}
+	for i, def := range CardDefs {
+		if def.ID != wantIDs[i] || def.Title == "" || def.Question == "" {
+			t.Errorf("card %d: %+v", i, def)
 		}
 	}
-	// Facts must be [] and asOf null in JSON, not missing.
-	b, _ := json.Marshal(cards[0])
+	// A card's facts are [] and its asOf null in JSON, never missing.
+	b, _ := json.Marshal(Card{ID: CardBackups, Facts: []Fact{}})
 	if !strings.Contains(string(b), `"facts":[]`) || !strings.Contains(string(b), `"asOf":null`) {
-		t.Errorf("grey card JSON: %s", b)
+		t.Errorf("card JSON: %s", b)
 	}
 }
 

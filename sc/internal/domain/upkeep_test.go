@@ -584,14 +584,11 @@ func TestUpkeepDetailJSON(t *testing.T) {
 	}
 }
 
-func TestBuildCardsWithUpkeep(t *testing.T) {
-	f := goodUpkeep()
-	cards := BuildCards(nil, nil, nil, nil, &f, nil, nil)
-	if cards[3].ID != CardUpkeep || cards[3].Status != StatusGreen || len(cards[3].Facts) != 4 {
-		t.Errorf("upkeep card %+v", cards[3])
-	}
-	if cards := BuildCards(nil, nil, nil, nil, nil, nil, nil); cards[3].Status != StatusGrey || cards[3].StatusText != "Not checked yet" {
-		t.Errorf("no facts %+v", cards[3])
+func TestUpkeepCardOfGoodFacts(t *testing.T) {
+	def, _ := FindCardDef(CardUpkeep)
+	c, _, _ := BuildUpkeepCard(goodUpkeep(), def)
+	if c.ID != CardUpkeep || c.Status != StatusGreen || len(c.Facts) != 4 {
+		t.Errorf("upkeep card %+v", c)
 	}
 }
 
