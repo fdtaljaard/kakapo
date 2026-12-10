@@ -5,9 +5,6 @@ import { StorageDrivesBlock } from "@/components/room-line"
 import { TablesRow } from "@/components/tables-row"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { FindingContext } from "@/lib/finding-context"
-import { formatWhen } from "@/lib/format"
-import type { HandoverContext } from "@/lib/handover"
 
 import { Part, type CardKit, type CardPartProps } from "./kit"
 
@@ -18,13 +15,6 @@ export const storageKit: CardKit = {
   Middle: StorageMiddle,
   panelCheck: "STO10",
   panelFindings: (detail) => (detail.checkdbRoom ? [detail.checkdbRoom.finding] : []),
-  // The room result has its own as-of: when the estimate was read.
-  contextFor: (f, detail, card) =>
-    detail.checkdbRoom && f === detail.checkdbRoom.finding ? roomContext(detail, card) : undefined,
-}
-
-function roomContext(detail: CardDetail, card: HandoverContext): HandoverContext {
-  return detail.checkdbRoom ? { ...card, asOf: formatWhen(detail.checkdbRoom.capturedAt) } : card
 }
 
 // Phase 5l: the Storage card answers its question first, one bar per drive (docs/phase5l-contract.md).
@@ -37,7 +27,7 @@ function StorageTop({ database, detail }: CardPartProps) {
   )
 }
 
-function StorageMiddle({ serverId, database, detail, handover, fix, patch }: CardPartProps) {
+function StorageMiddle({ serverId, database, detail, fix, patch }: CardPartProps) {
   return (
     <>
       <Part id="tempdb">
@@ -54,17 +44,15 @@ function StorageMiddle({ serverId, database, detail, handover, fix, patch }: Car
           onRemove={(x) => fix({ fixId: x.id, title: x.title, options: { table: x.options?.table ?? "" } })}
         />
       </Part>
-      <FindingContext.Provider value={roomContext(detail, handover)}>
-        <Part id="checkdb-room">
-          {/* A Room for CHECKDB run shows at once, until a detail read carries that result (or a newer one) itself. */}
-          <CheckdbRoomPanel
-            serverId={serverId}
-            database={database}
-            room={detail.checkdbRoom}
-            onResult={(room) => patch((d) => (hasRoomSince(d, room) ? d : withCheckdbRoom(d, room)))}
-          />
-        </Part>
-      </FindingContext.Provider>
+      <Part id="checkdb-room">
+        {/* A Room for CHECKDB run shows at once, until a detail read carries that result (or a newer one) itself. */}
+        <CheckdbRoomPanel
+          serverId={serverId}
+          database={database}
+          room={detail.checkdbRoom}
+          onResult={(room) => patch((d) => (hasRoomSince(d, room) ? d : withCheckdbRoom(d, room)))}
+        />
+      </Part>
     </>
   )
 }

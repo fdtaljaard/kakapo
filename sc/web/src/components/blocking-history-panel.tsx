@@ -1,4 +1,4 @@
-import { Fragment, useContext, useState } from "react"
+import { Fragment, useState } from "react"
 import { Loader2, ScanSearch, XCircle } from "lucide-react"
 
 import type { BlockingHistory, BlockingHour, BlockingLeader, Finding, HistoryKind } from "@/api"
@@ -7,7 +7,6 @@ import { FindingCard } from "@/components/finding-card"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { FindingContext } from "@/lib/finding-context"
 import { formatWhen, plural } from "@/lib/format"
 import { blockingPath, queryPath } from "@/lib/paths"
 import { cn } from "@/lib/utils"
@@ -51,7 +50,6 @@ export function BlockingHistoryPanel({
   const [read, setRead] = useState<BlockingHistory | null>(null)
   const [running, setRunning] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const inherited = useContext(FindingContext)
   const shown = newest(report ?? null, read)
 
   async function run() {
@@ -69,8 +67,6 @@ export function BlockingHistoryPanel({
   const investigate = (l: BlockingLeader) => ({
     to: l.queryHash ? queryPath(serverId, database, l.queryHash) : blockingPath(serverId, database),
   })
-  // A finding's Copy block says when the history was read.
-  const context = shown && inherited ? { ...inherited, asOf: formatWhen(shown.capturedAt) } : inherited
 
   return (
     <section className="grid min-w-0 gap-3" aria-label="Blocking history" aria-busy={running}>
@@ -83,13 +79,11 @@ export function BlockingHistoryPanel({
       </div>
 
       {shown ? (
-        <FindingContext.Provider value={context}>
-          <HistoryBody
-            history={shown}
-            investigate={investigate}
-            className={cn("transition-opacity", running && "opacity-50")}
-          />
-        </FindingContext.Provider>
+        <HistoryBody
+          history={shown}
+          investigate={investigate}
+          className={cn("transition-opacity", running && "opacity-50")}
+        />
       ) : (
         <p className="rounded-xl border border-dashed p-4 text-muted-foreground">
           Not run yet. Read blocking history reads the last {blockingHistoryDays} days of blocking SQL Server kept in

@@ -45,7 +45,11 @@ func (s *Service) CardDetail(ctx context.Context, serverID int64, dbName, cardID
 	}
 	defer collect.HoldOpen(ctx, db, *d)()
 
-	return s.readCard(ctx, &cardRun{db: db, serverID: serverID, d: d}, def)
+	detail, err := s.readCard(ctx, &cardRun{db: db, serverID: serverID, d: d}, def)
+	if err != nil {
+		return domain.CardDetail{}, err
+	}
+	return detail.WithHandover(s.handoverPlace(ctx, db, srv, d.Name)), nil
 }
 
 // readBackupsCard reads the Backups card of one database and lists the fixes available right now (the

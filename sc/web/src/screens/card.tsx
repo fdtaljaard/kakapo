@@ -98,8 +98,9 @@ function CardPage({
   if (det.notFound) return <NotFound what="There is no such card." />
   const card = det.detail?.card ?? ov.cards?.find((c) => c.id === cardId)
 
-  // Where a Copy block says the finding was read (docs/phase4a-contract.md): @@SERVERNAME from the overview
-  // when there is one, else the registered host; a panel's finding has its own as-of, which its kit knows.
+  // Where the page is, for what it words itself (the finding card's object and "Do this" label, the
+  // maintenance plan's Copy block): @@SERVERNAME from the overview when there is one, else the registered
+  // host. A finding's own Copy block is written by kakapo and says where and when itself.
   const handover: HandoverContext = {
     server: ov.overview?.instance.serverName || server?.host || "",
     database,
@@ -108,8 +109,7 @@ function CardPage({
     machine: ov.overview?.instance.machineName || undefined,
     onServer: ov.overview?.instance.onServer,
   }
-  const copyAll =
-    detail && card ? copyAllBlocks(card, detail, kit, (f) => kit.contextFor?.(f, detail, handover) ?? handover) : []
+  const copyAll = detail && card ? copyAllBlocks(card, detail, kit) : []
 
   const loading = det.loading || (followsOverview && ov.loading)
   const error = det.error ?? (followsOverview ? ov.error : null)
@@ -244,11 +244,11 @@ function listFindings(detail: CardDetail, kit: CardKit): Finding[] {
   return kit.panelCheck ? detail.findings.filter((f) => f.checkId !== kit.panelCheck) : detail.findings
 }
 
-function copyAllBlocks(card: CardData, detail: CardDetail, kit: CardKit, ctxFor: (f: Finding) => HandoverContext): CopyAll[] {
+function copyAllBlocks(card: CardData, detail: CardDetail, kit: CardKit): CopyAll[] {
   const findings = pageFindings(detail, kit)
   return copyAllOwners.flatMap(({ owner, label }) => {
     const mine = findingsFor(findings, owner)
-    return mine.length > 0 ? [{ label, text: handoverAll(card, mine, ctxFor) }] : []
+    return mine.length > 0 ? [{ label, text: handoverAll(card, mine) }] : []
   })
 }
 

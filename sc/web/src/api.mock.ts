@@ -2540,6 +2540,22 @@ const featureMocks: FeatureMock[] = [
 // (docs/architecture-review-2026-12-09.md, 5.2): an apply without one is 400 before anything runs.
 const fixRoute = /\/fixes\/[^/]+\/(preview|apply)$/
 
+// kakapo writes every finding's Copy block (Finding.handover); the fixtures carry none, so every finding in
+// a mock answer gets a placeholder that says so. It is not the real wording: that is Go's alone.
+function withMockHandover<T>(answer: T): T {
+  const visit = (v: unknown) => {
+    if (Array.isArray(v)) return v.forEach(visit)
+    if (!v || typeof v !== "object") return
+    const o = v as Record<string, unknown>
+    if (typeof o.checkId === "string" && typeof o.finding === "string" && typeof o.severity === "string") {
+      o.handover = `${String(o.title)} (${o.checkId})\n\nMock data: kakapo writes the real Copy block.`
+    }
+    Object.values(o).forEach(visit)
+  }
+  visit(answer)
+  return answer
+}
+
 export async function mockRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const action = path.match(fixRoute)?.[1]
   if (action === "apply") {
@@ -2549,7 +2565,7 @@ export async function mockRequest<T>(path: string, init?: RequestInit): Promise<
       throw new ApiError("Apply needs the preview it was shown with: open the preview again.", 400)
     }
   }
-  const answer = await mockRoute<unknown>(path, init)
+  const answer = withMockHandover(await mockRoute<unknown>(path, init))
   if (action === "preview" && answer && typeof answer === "object") {
     const statement = (answer as { statement?: string }).statement ?? ""
     return { ...answer, token: `mock-${statement.length}` } as T

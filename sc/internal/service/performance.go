@@ -105,5 +105,5 @@ func (s *Service) DeadlockReport(ctx context.Context, serverID int64, dbName str
 	if err := s.store.InsertDeadlockReport(ctx, serverID, d.Name, r); err != nil {
 		return domain.DeadlockReport{}, err
 	}
-	return r, nil
+	return r.WithHandover(s.handoverPlace(ctx, db, srv, d.Name)), nil
 }

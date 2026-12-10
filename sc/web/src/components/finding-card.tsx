@@ -8,7 +8,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { FindingContext } from "@/lib/finding-context"
-import { copyLabel, findingObject, handoverText, machineWords, type HandoverContext } from "@/lib/handover"
+import { copyLabel, findingObject, machineWords, type HandoverContext } from "@/lib/handover"
 import { useCopy } from "@/lib/use-copy"
 import { cn } from "@/lib/utils"
 
@@ -38,8 +38,9 @@ function metaText(f: Finding): string {
 // One finding, as in the HTML reports: what was found, why it matters, what to do and how to see it
 // worked. An Info finding is a note, not a task, so it is drawn quieter. With onApply, a finding the
 // app can fix (fixId) gets an Apply button that opens the fix's preview. Every finding gets Copy
-// (docs/phase4a-contract.md): the whole finding as one block for whoever owns it, labelled by owner. context
-// says where it was read; without it the card page's FindingContext is used.
+// (docs/phase4a-contract.md): the whole finding as one block for whoever owns it, labelled by owner. The
+// block is the one kakapo wrote (Finding.handover). context names the server, database and machine the page
+// is on, for the object and the "Do this" label; without it the card page's FindingContext is used.
 export function FindingCard({
   finding: f,
   onApply,
@@ -76,10 +77,12 @@ export function FindingCard({
           {showObject && <span className="font-mono text-xs text-foreground break-all">{object}</span>}
           <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2">
             {meta && <span className="text-xs text-muted-foreground">{meta}</span>}
-            <Button variant="ghost" size="sm" onClick={() => copy(handoverText(f, ctx))}>
-              {status === "copied" ? <Check /> : <Copy />}
-              {status === "copied" ? "Copied" : copyLabel(f.owner)}
-            </Button>
+            {f.handover && (
+              <Button variant="ghost" size="sm" onClick={() => copy(f.handover ?? "")}>
+                {status === "copied" ? <Check /> : <Copy />}
+                {status === "copied" ? "Copied" : copyLabel(f.owner)}
+              </Button>
+            )}
             {investigate && (
               <Button variant="outline" size="sm" asChild>
                 <Link to={investigate.to}>

@@ -57,5 +57,5 @@ func (s *Service) BlockingHistory(ctx context.Context, serverID int64, dbName st
 	if err := s.store.InsertBlockingHistory(ctx, serverID, d.Name, h); err != nil {
 		return domain.BlockingHistory{}, err
 	}
-	return h, nil
+	return h.WithHandover(s.handoverPlace(ctx, db, srv, d.Name)), nil
 }

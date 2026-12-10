@@ -118,6 +118,10 @@ type Finding struct {
 	// Clock says which clock a Performance finding reads (docs/phase3e-contract.md): ClockNow,
 	// ClockSinceRestart or ClockWindow; "" on the other cards, and then it is left out of the JSON.
 	Clock string `json:"clock,omitempty"`
+	// Handover is the finding as one plain-text block for whoever owns it: what Copy copies
+	// (handover.go). The service writes it on the findings it sends, after the read was stored; a
+	// stored finding has none, and it is no part of what makes a read a change (CardReadFingerprint).
+	Handover string `json:"handover,omitempty"`
 }
 
 // serverMachineChecks are the checks whose "Do this" needs hands on the Windows machine SQL Server runs

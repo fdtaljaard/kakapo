@@ -8,9 +8,7 @@ import { DeadlocksPanel } from "@/components/deadlocks-panel"
 import { FindingCard } from "@/components/finding-card"
 import { PerformanceTrendBlock } from "@/components/performance-trend"
 import { SamplePanel } from "@/components/sample-panel"
-import { FindingContext } from "@/lib/finding-context"
-import { formatUptime, formatWhen } from "@/lib/format"
-import type { HandoverContext } from "@/lib/handover"
+import { formatUptime } from "@/lib/format"
 import { blockingPath, queryPath, tuningPath } from "@/lib/paths"
 
 import { Part, type CardFindingsProps, type CardKit, type CardPartProps } from "./kit"
@@ -25,8 +23,6 @@ export const performanceKit: CardKit = {
   Findings: ClockSections,
   panelCheck: "DLK01",
   panelFindings: (detail) => [...(detail.deadlocks?.findings ?? []), ...(detail.blockingHistory?.findings ?? [])],
-  // A deadlock finding has its own as-of: when the report was read.
-  contextFor: (f, detail, card) => (detail.deadlocks?.findings.includes(f) ? deadlockContext(detail, card) : undefined),
   // A costly query's archive is titled by itself ("Archive or delete old rows"), not by the finding.
   fixTitle: (f, fixId, fixes) =>
     f.checkId === "QRY01" && fixId === archiveTableFixId ? fixes?.find((x) => x.id === fixId)?.title : undefined,
@@ -42,10 +38,6 @@ export const performanceKit: CardKit = {
   },
 }
 
-function deadlockContext(detail: CardDetail, card: HandoverContext): HandoverContext {
-  return detail.deadlocks ? { ...card, asOf: formatWhen(detail.deadlocks.capturedAt) } : card
-}
-
 // Phase 5k: better or worse than usual, and what made the difference (docs/phase5k-contract.md).
 function PerformanceTop({ serverId, database, detail }: CardPartProps) {
   if (!detail.trend) return null
@@ -56,9 +48,9 @@ function PerformanceTop({ serverId, database, detail }: CardPartProps) {
   )
 }
 
-function PerformanceMiddle({ serverId, database, detail, handover, patch }: CardPartProps) {
+function PerformanceMiddle({ serverId, database, detail, patch }: CardPartProps) {
   return (
-    <FindingContext.Provider value={deadlockContext(detail, handover)}>
+    <>
       <Part id="sample">
         <SamplePanel serverId={serverId} database={database} />
       </Part>
@@ -75,7 +67,7 @@ function PerformanceMiddle({ serverId, database, detail, handover, patch }: Card
       <Part id="blocking-history">
         <BlockingHistoryPanel serverId={serverId} database={database} report={detail.blockingHistory} />
       </Part>
-    </FindingContext.Provider>
+    </>
   )
 }
 

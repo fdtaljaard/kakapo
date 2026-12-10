@@ -1,12 +1,15 @@
-// The Copy block builder against fixtures (docs/phase4a-contract.md). vitest is not set up, so this runs
-// under plain node, which strips the types:
+// What the page still words about Copy (docs/phase4a-contract.md). A finding's own block is written by kakapo
+// and tested there (internal/domain/handover_test.go); here: the Copy label, "Copy all" as a join of the
+// blocks, the Copy script, the decision row's block, and the two rules the finding card shares with the block
+// (findingObject, machineWords), pinned with the same cases as HandoverObject and MachineWords in Go.
+// vitest is not set up, so this runs under plain node, which strips the types:
 //   node --experimental-strip-types --test scripts/handover.test.ts   (from web/; node 23.6+ needs no flag)
 
 import { test } from "node:test"
 import assert from "node:assert/strict"
 
 import type { Decision, Finding } from "../src/api.ts"
-import { copyLabel, decisionHandoverText, findingObject, findingsFor, handoverAll, handoverText, scriptText } from "../src/lib/handover.ts"
+import { copyLabel, decisionHandoverText, findingObject, findingsFor, handoverAll, machineWords, scriptText } from "../src/lib/handover.ts"
 
 const ctx = { server: "CLIENTSQL01\\WMS", database: "GraniteTest", asOf: "09:21", version: "2026.11.03-abc123" }
 
@@ -23,62 +26,8 @@ const bak02: Finding = {
   doThis: "Schedule log backups every 15 minutes.",
   thenCheck: "Re-run: BAK02 gone.",
   evidence: "Log file size: 18432 MB.",
+  handover: "Transaction log backups (BAK02, High)\n\nWhat was found\nNever backed up.",
 }
-
-test("a finding's block, every section", () => {
-  assert.equal(
-    handoverText(bak02, ctx),
-    [
-      "Transaction log backups (BAK02, High) on CLIENTSQL01\\WMS / GraniteTest",
-      "As of 09:21",
-      "",
-      "What was found",
-      "Database uses FULL recovery but its log has never been backed up.",
-      "",
-      "Why it matters",
-      "The log keeps growing until it is backed up.",
-      "",
-      "What to do (the infrastructure team; Online; Quick win)",
-      "Schedule log backups every 15 minutes.",
-      "",
-      "Then check",
-      "Re-run: BAK02 gone.",
-      "",
-      "Evidence",
-      "Log file size: 18432 MB.",
-      "",
-      "From kakapo build 2026.11.03-abc123",
-    ].join("\n"),
-  )
-})
-
-test("empty sections, None and an empty context are left out; Query: stays in Evidence", () => {
-  const f: Finding = {
-    ...bak02,
-    severity: "Info",
-    owner: "Us",
-    when: "None",
-    effort: "None",
-    why: "",
-    thenCheck: "",
-    evidence: "Reads 41,880. Query: SELECT 1",
-  }
-  assert.equal(
-    handoverText(f, { server: "", database: "", asOf: "", version: "" }),
-    [
-      "Transaction log backups (BAK02, Info): GraniteTest",
-      "",
-      "What was found",
-      f.finding,
-      "",
-      "What to do (ours)",
-      f.doThis,
-      "",
-      "Evidence",
-      "Reads 41,880. Query: SELECT 1",
-    ].join("\n"),
-  )
-})
 
 test("labels by owner", () => {
   assert.equal(copyLabel("Client IT"), "Copy for IT")
@@ -86,16 +35,16 @@ test("labels by owner", () => {
   assert.equal(copyLabel("Us"), "Copy")
 })
 
-test("copy all: the owner's actionable findings under the card, separated by dashes", () => {
+test("copy all: the owner's actionable findings under the card, each block as kakapo wrote it", () => {
   const info: Finding = { ...bak02, checkId: "BAK05", severity: "Info" }
   const vendor: Finding = { ...bak02, checkId: "DBC06", owner: "Vendor" }
   const mine = findingsFor([bak02, info, vendor], "Client IT")
   assert.deepEqual(mine, [bak02])
-  const text = handoverAll({ title: "Backups and data safety", question: "Could you lose data?", verdict: "V." }, [bak02, bak02], () => ctx)
+  const second: Finding = { ...bak02, handover: "The second block." }
+  const unsent: Finding = { ...bak02, handover: undefined }
+  const text = handoverAll({ title: "Backups and data safety", question: "Could you lose data?", verdict: "V." }, [bak02, unsent, second])
   const parts = text.split(`\n\n${"-".repeat(40)}\n\n`)
-  assert.equal(parts.length, 3)
-  assert.equal(parts[0], "Backups and data safety\nCould you lose data?\nV.")
-  assert.equal(parts[1], handoverText(bak02, ctx))
+  assert.deepEqual(parts, ["Backups and data safety\nCould you lose data?\nV.", bak02.handover, "The second block."])
 })
 
 test("copy script: the statement, then the rollback commented out", () => {
@@ -141,13 +90,17 @@ test("a decision's row as a block (phase 5m): verdict, found, costs, record, sou
   )
 })
 
-test("the finding's object is named in the header unless it repeats the database or server", () => {
-  const heap: Finding = { ...bak02, checkId: "IDX06", title: "Heaps", severity: "Medium", object: "[dbo].[DocumentLog]" }
-  assert.equal(handoverText(heap, ctx).split("\n")[0], "Heaps (IDX06, Medium): [dbo].[DocumentLog] on CLIENTSQL01\\WMS / GraniteTest")
-  assert.equal(findingObject({ object: "[GraniteTest]" }, ctx), "")
-  assert.equal(findingObject({ object: "clientsql01\\wms" }, ctx), "")
-  assert.equal(findingObject({ object: "" }, ctx), "")
-  assert.equal(findingObject({ object: "tempdb" }, ctx), "tempdb")
+test("the finding's object is shown unless it repeats the database or server (as HandoverObject in Go)", () => {
+  const place = { server: "SQL01\\WMS", database: "Stock" }
+  const cases: [string, string][] = [
+    ["[Stock]", ""],
+    ["sql01\\wms", ""],
+    ["", ""],
+    ["  ", ""],
+    ["tempdb", "tempdb"],
+    [" [dbo].[Bin] ", "[dbo].[Bin]"],
+  ]
+  for (const [object, want] of cases) assert.equal(findingObject({ object }, place), want, `object "${object}"`)
 })
 
 // BAK02 has two ways out, each its own Apply (docs/phase3g-contract.md, revision 3).
@@ -173,10 +126,7 @@ test("a finding with two fixes gets one named Apply for each", () => {
   assert.equal(twoWaysChoices({}), undefined)
 })
 
-test("a step done on the SQL Server machine names the machine in What to do", () => {
-  const ifi: Finding = { ...bak02, checkId: "INS07", owner: "Client IT", onServerMachine: true, doThis: "Grant the right." }
-  const text = handoverText(ifi, { ...ctx, machine: "SQL01", onServer: false })
-  assert.match(text, /\n\nWhat to do on the SQL Server machine, SQL01 \(the infrastructure team; /)
-  assert.match(handoverText(ifi, ctx), /\n\nWhat to do on the SQL Server machine \(the infrastructure team; /)
-  assert.doesNotMatch(handoverText(bak02, { ...ctx, machine: "SQL01" }), /SQL Server machine/)
+test("a step done on the SQL Server machine names the machine (as MachineWords in Go)", () => {
+  assert.equal(machineWords({ machine: "SQL01" }), "on the SQL Server machine, SQL01")
+  assert.equal(machineWords({}), "on the SQL Server machine")
 })

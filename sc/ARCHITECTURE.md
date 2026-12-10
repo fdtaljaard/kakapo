@@ -115,8 +115,14 @@ sample is one request that answers when the sample is done.
   files listed in `featureMocks`. Production builds carry no mock code. The AI, skills, load and memory
   clients have no mock yet.
 - **The fix dialog** (`components/fix-dialog.tsx`) has no per-fix code: it draws whatever the preview carries.
-- **A finding** is drawn by `components/finding-card.tsx` for every card; its Copy text is built in
-  `lib/handover.ts`.
+- **A finding** is drawn by `components/finding-card.tsx` for every card. Its Copy text is not built here:
+  Go writes it (`domain/handover.go`, `Finding.Handover`) and the page copies it. The service puts it on every
+  finding it sends (a card's list, the deadlock report, the blocking history, the CHECKDB room) as the last
+  thing before the answer leaves, after the read was stored, so the case file keeps none. "Copy all" joins
+  those blocks in `lib/handover.ts`, because the page shows a panel's fresh result before any card read
+  carries it. Still worded in the browser: the decision row's block, the maintenance plan's, what the
+  blocking page adds to the server's chain text (the chains it saw while watching, "As of"), and the build
+  line the query, tuning and blocking pages put under theirs.
 - **The card page** (`screens/card.tsx`) is a frame, the same for every card: header, findings, checks, the
   fix dialog. What one card adds is its kit, one file per card in `src/cards` (`CardKit` in `cards/kit.tsx`),
   picked by the card's id in `cards/index.ts`. The frame names no card, fix or check, and a kit imports
@@ -273,7 +279,8 @@ The loop (`ai/agent.go`) is not touched.
 | The AI | `ai` and `service` tests against a stand-in for Anthropic on this machine; none reaches Anthropic. The loop's limits in `ai/agent_test.go`, rule 3 in `service/ai_tools_test.go`, the request pinned in `service/ai_pinned_test.go` |
 | A real server | Live tests in `collect` and `service`, skipped unless `SQLMONITOR_TEST_HOST` (and usually `SQLMONITOR_TEST_DB`) is set; each phase's own switch (`SQLMONITOR_TEST_5W`, `SQLMONITOR_TEST_TOKEN`, ...) is named in its test |
 | Screens without a server | Mock mode (section 6) |
-| The frontend's one test | `node --experimental-strip-types --test scripts/handover.test.ts` in `web` |
+| A finding's Copy text | `domain/handover_test.go`; on a real server, `service/handover_live_test.go` (every finding sent has its text; no stored card read or report has one, as far as that server has findings in them) |
+| The frontend's one test | `node --experimental-strip-types --test scripts/handover.test.ts` in `web`: what the page still words about Copy, and the two rules it shares with Go's text, pinned with the same cases |
 
 Nothing runs these on push yet (step 7 of the review).
 

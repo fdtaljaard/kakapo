@@ -60,5 +60,5 @@ func (s *Service) CheckdbRoom(ctx context.Context, serverID int64, dbName string
 	if err := s.store.InsertCheckdbRoom(ctx, serverID, d.Name, room); err != nil {
 		return domain.CheckdbRoom{}, err
 	}
-	return room, nil
+	return room.WithHandover(s.handoverPlace(ctx, db, srv, d.Name)), nil
 }

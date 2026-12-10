@@ -449,6 +449,9 @@ export interface Finding {
   // Phase 3e, the Performance card: which clock the figure is on. The card page groups by it ("Right
   // now", "Since restart", "Last 7 days"); the other cards leave it out.
   clock?: "since-restart" | "now" | "window"
+  // The finding as one plain-text block for whoever owns it: what Copy copies. kakapo writes it on every
+  // finding it sends (internal/domain/handover.go); the page copies it and never words it.
+  handover?: string
 }
 
 export interface CheckStatus {

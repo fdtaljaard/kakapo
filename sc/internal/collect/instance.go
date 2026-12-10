@@ -53,3 +53,17 @@ func InstanceInfo(ctx context.Context, db *sql.DB) (domain.InstanceInfo, error) 
 	}
 	return i, nil
 }
+
+// serverNamesQuery reads the two names a hand-over text needs, and nothing else.
+const serverNamesQuery = safeSession + `SET NOCOUNT ON;
+SELECT CAST(ISNULL(@@SERVERNAME, N'') AS nvarchar(256)),
+       CAST(ISNULL(SERVERPROPERTY('ComputerNamePhysicalNetBIOS'), N'') AS nvarchar(128));`
+
+// ServerNames reads @@SERVERNAME and the Windows machine SQL Server runs on, the two names InstanceInfo
+// gives the database page, for an answer that names where it was read without reading the whole header.
+func ServerNames(ctx context.Context, db *sql.DB) (server, machine string, err error) {
+	if err := db.QueryRowContext(ctx, Tag(serverNamesQuery)).Scan(&server, &machine); err != nil {
+		return "", "", friendlyError(err)
+	}
+	return server, machine, nil
+}

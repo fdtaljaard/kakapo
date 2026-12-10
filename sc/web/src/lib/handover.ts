@@ -1,11 +1,14 @@
-// The Copy block of a finding (docs/phase4a-contract.md, SCOPE section 3 item 10): the finding, why, do this
-// and evidence as one plain-text block ready for whoever owns it. Pure functions with type-only imports, so
-// web/scripts/handover.test.ts can run them under plain node.
+// Copy on the card page. A finding's block is written by kakapo (Finding.handover, internal/domain/handover.go)
+// and copied as it is. What is left here: the label of the Copy button, the two words the finding card shows
+// on screen by the same rule as the block (findingObject, machineWords), "Copy all" as a join of the blocks,
+// a fix preview's Copy script, and the decision row's block, which is still worded here. Pure functions with
+// type-only imports, so web/scripts/handover.test.ts can run them under plain node.
 
 import type { Card, Decision, Finding, Owner } from "@/api"
 
-// Where the finding was read: the server and database, the card's as-of as the card shows it ("09:21",
-// "yesterday 16:40"), and the kakapo build stamp. An empty field leaves its part out.
+// Where the page is: the server and database, the card's as-of as the card shows it ("09:21", "yesterday
+// 16:40"), and the kakapo build stamp. The finding card uses the names; the decision row and the maintenance
+// plan put all of it in their own Copy blocks. An empty field leaves its part out.
 export interface HandoverContext {
   server: string
   database: string
@@ -16,15 +19,10 @@ export interface HandoverContext {
   onServer?: boolean
 }
 
-// Where a step that needs hands on the server is done: "on the SQL Server machine, SQL01".
+// Where a step that needs hands on the server is done: "on the SQL Server machine, SQL01". The label on the
+// finding card; the block says the same (MachineWords in internal/domain/handover.go).
 export function machineWords(ctx: Pick<HandoverContext, "machine">): string {
   return `on the SQL Server machine${ctx.machine ? `, ${ctx.machine}` : ""}`
-}
-
-const ownerWords: Record<Owner, string> = {
-  Us: "ours",
-  "Client IT": "the infrastructure team",
-  Vendor: "the vendor",
 }
 
 // The Copy button on a finding, named after who the block is for.
@@ -34,30 +32,10 @@ export function copyLabel(owner: Owner): string {
   return "Copy"
 }
 
-// One finding as a hand-over block; a blank line between sections, a section whose field is empty left out.
-// "None" (no window, no effort) says nothing, so it is left out of the "What to do" line, as on the card.
-export function handoverText(f: Finding, ctx: HandoverContext): string {
-  const where = [ctx.server, ctx.database].filter(Boolean).join(" / ")
-  const object = findingObject(f, ctx)
-  const head = [`${f.title} (${f.checkId}, ${f.severity})${object ? `: ${object}` : ""}${where ? ` on ${where}` : ""}`]
-  if (ctx.asOf) head.push(`As of ${ctx.asOf}`)
-  const meta = [ownerWords[f.owner] ?? f.owner, f.when, f.effort].filter((v) => v && v !== "None").join("; ")
-  return [
-    head.join("\n"),
-    section("What was found", f.finding),
-    section("Why it matters", f.why),
-    section(`What to do${f.onServerMachine ? ` ${machineWords(ctx)}` : ""}${meta ? ` (${meta})` : ""}`, f.doThis),
-    section("Then check", f.thenCheck),
-    section("Evidence", f.evidence),
-    ctx.version ? `From kakapo build ${ctx.version}` : "",
-  ]
-    .filter(Boolean)
-    .join("\n\n")
-}
-
 // What the finding is about (the table, file, column or job: Finding.object), or "" when it only repeats
-// the database or the server the block already names. Without it "a heap with no index, 409 MB" leaves
-// the reader asking which table.
+// the database or the server the page already names. Without it "a heap with no index, 409 MB" leaves
+// the reader asking which table. The block follows the same rule (HandoverObject in
+// internal/domain/handover.go); the two are pinned with the same cases.
 export function findingObject(f: Pick<Finding, "object">, ctx: Pick<HandoverContext, "server" | "database">): string {
   const o = f.object?.trim() ?? ""
   const bare = (s: string) => s.trim().replace(/^\[(.*)\]$/, "$1").toLowerCase()
@@ -78,15 +56,11 @@ export function findingsFor(findings: Finding[], owner: Owner): Finding[] {
 }
 
 // "Copy all for IT" / "Copy all for the vendor": the card title and question, the verdict, then every
-// finding's block, separated by a line of dashes. ctxFor gives each finding its context (a panel's
-// finding has its own as-of).
-export function handoverAll(
-  card: Pick<Card, "title" | "question" | "verdict">,
-  findings: Finding[],
-  ctxFor: (f: Finding) => HandoverContext,
-): string {
+// finding's block as kakapo wrote it, separated by a line of dashes. It is joined here, not sent, because
+// the page shows a panel's result at once (a deadlock report just read), before any card read carries it.
+export function handoverAll(card: Pick<Card, "title" | "question" | "verdict">, findings: Finding[]): string {
   const head = [card.title, card.question, card.verdict].filter(Boolean).join("\n")
-  return [head, ...findings.map((f) => handoverText(f, ctxFor(f)))].join(`\n\n${DASHES}\n\n`)
+  return [head, ...findings.map((f) => f.handover ?? "").filter(Boolean)].join(`\n\n${DASHES}\n\n`)
 }
 
 // A fix preview's Copy script: the statement, then the rollback when there is one. The rollback lines are

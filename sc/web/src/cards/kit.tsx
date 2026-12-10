@@ -29,8 +29,6 @@ export interface CardKit {
   panelCheck?: string
   // The findings the card's panels draw: they count for the checks list and for Copy all.
   panelFindings?: (detail: CardDetail) => Finding[]
-  // Where a panel's finding was read, when that is not the card's own as-of. undefined for the card's.
-  contextFor?: (f: Finding, detail: CardDetail, card: HandoverContext) => HandoverContext | undefined
   // The dialog title of a finding's fix when it is not the finding's own title.
   fixTitle?: (f: Finding, fixId: string, fixes?: Fix[]) => string | undefined
   // More than one Apply for a finding, each named for what it does.
