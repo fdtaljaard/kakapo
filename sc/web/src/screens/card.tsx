@@ -93,7 +93,7 @@ function CardPage({
   const [stillRunning, setStillRunning] = useState<string | null>(null)
   const version = useBuildVersion()
 
-  const server = load.kind === "ready" ? load.servers.find((s) => s.id === serverId) : undefined
+  const server = load.kind === "ready" ? load.value.find((s) => s.id === serverId) : undefined
   if (load.kind === "ready" && !server) return <NotFound what="This instance is not registered (any more)." />
   if (det.notFound) return <NotFound what="There is no such card." />
   const card = det.detail?.card ?? ov.cards?.find((c) => c.id === cardId)

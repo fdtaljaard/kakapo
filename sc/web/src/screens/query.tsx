@@ -76,7 +76,7 @@ function QueryPage({ serverId, database, hash }: { serverId: number; database: s
   const version = useBuildVersion()
   const { status, fallback, copy, dismiss } = useCopy()
 
-  const server = load.kind === "ready" ? load.servers.find((s) => s.id === serverId) : undefined
+  const server = load.kind === "ready" ? load.value.find((s) => s.id === serverId) : undefined
   if (load.kind === "ready" && !server) return <NotFound what="This instance is not registered (any more)." />
   if (!q.detail && (q.status === 404 || q.status === 400) && q.error) return <NotFound what={q.error} />
 

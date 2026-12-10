@@ -1,15 +1,15 @@
-import { useEffect, useState } from "react"
+import { useState } from "react"
 import { Loader2, RotateCw, XCircle } from "lucide-react"
 
-import type { HelperState, InstalledHelper, InstalledHelpers as Helpers, Server } from "@/api"
+import type { HelperState, InstalledHelper, Server } from "@/api"
 import { helpersApi } from "@/api-helpers"
 import { FixDialog } from "@/components/fix-dialog"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
+import { useAsync } from "@/hooks/use-async"
 
-type Load = { kind: "loading" } | { kind: "ready"; helpers: Helpers } | { kind: "error"; message: string }
 
 const stateBadge: Record<HelperState, { text: string; variant: "default" | "secondary" | "destructive" | "outline" }> = {
   running: { text: "running", variant: "default" },
@@ -27,30 +27,13 @@ const stateBadge: Record<HelperState, { text: string; variant: "default" | "seco
 // opens the usual preview; a server fix still goes through a database connection, the one the answer names.
 // Read live when the page opens and after a fix is applied.
 export function InstalledHelpers({ server }: { server: Server }) {
-  const [load, setLoad] = useState<Load>({ kind: "loading" })
-  const [attempt, setAttempt] = useState(0)
+  const { load, reload } = useAsync(() => helpersApi.read(server.id), [server.id])
   // The database the fix goes through is kept with the dialog: the reload after an apply clears load, and
   // a dialog that hung on it would close, open again and ask for a fresh preview instead of showing the
   // result.
   const [fixing, setFixing] = useState<{ fixId: string; title: string; database: string } | null>(null)
 
-  useEffect(() => {
-    let cancelled = false
-    helpersApi
-      .read(server.id)
-      .then((helpers) => !cancelled && setLoad({ kind: "ready", helpers }))
-      .catch((e: Error) => !cancelled && setLoad({ kind: "error", message: e.message }))
-    return () => {
-      cancelled = true
-    }
-  }, [server.id, attempt])
-
-  function reload() {
-    setLoad({ kind: "loading" })
-    setAttempt((n) => n + 1)
-  }
-
-  const database = load.kind === "ready" ? load.helpers.database : ""
+  const database = load.kind === "ready" ? load.value.database : ""
 
   return (
     <section className="grid gap-2" aria-label="Installed helpers" aria-busy={load.kind === "loading"}>
@@ -85,7 +68,7 @@ export function InstalledHelpers({ server }: { server: Server }) {
       {load.kind === "ready" && (
         <Card className="py-0 gap-0">
           <ul className="divide-y">
-            {load.helpers.helpers.map((h) => (
+            {load.value.helpers.map((h) => (
               <li key={h.id}>
                 <HelperLine
                   helper={h}

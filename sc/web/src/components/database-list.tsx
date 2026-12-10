@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useState } from "react"
 import { Loader2, RotateCw, XCircle } from "lucide-react"
 
 import { api, type DatabaseStatus, type Server } from "@/api"
@@ -6,34 +6,13 @@ import { FixDialog } from "@/components/fix-dialog"
 import { VerdictText } from "@/components/verdict-text"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
-
-type Load =
-  | { kind: "loading" }
-  | { kind: "ready"; databases: DatabaseStatus[] }
-  | { kind: "error"; message: string }
+import { useAsync } from "@/hooks/use-async"
 
 // The user databases of one server with their Query Store state. Reads the server when it mounts
 // (the card mounts it on expand) and again on Refresh.
 export function DatabaseList({ server }: { server: Server }) {
-  const [load, setLoad] = useState<Load>({ kind: "loading" })
-  const [attempt, setAttempt] = useState(0)
+  const { load, reload } = useAsync(() => api.listDatabases(server.id), [server.id])
   const [fixing, setFixing] = useState<string | null>(null)
-
-  useEffect(() => {
-    let cancelled = false
-    api
-      .listDatabases(server.id)
-      .then((databases) => !cancelled && setLoad({ kind: "ready", databases }))
-      .catch((e: Error) => !cancelled && setLoad({ kind: "error", message: e.message }))
-    return () => {
-      cancelled = true
-    }
-  }, [server.id, attempt])
-
-  function reload() {
-    setLoad({ kind: "loading" })
-    setAttempt((n) => n + 1)
-  }
 
   return (
     <div className="grid gap-2">
@@ -61,18 +40,18 @@ export function DatabaseList({ server }: { server: Server }) {
         <>
           <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
             <span>
-              {load.databases.length === 0
+              {load.value.length === 0
                 ? "No user databases on this server."
-                : `${load.databases.length} user ${load.databases.length === 1 ? "database" : "databases"}`}
+                : `${load.value.length} user ${load.value.length === 1 ? "database" : "databases"}`}
             </span>
             <Button variant="ghost" size="xs" onClick={reload}>
               <RotateCw />
               Refresh
             </Button>
           </div>
-          {load.databases.length > 0 && (
+          {load.value.length > 0 && (
             <ul className="divide-y">
-              {load.databases.map((db) => (
+              {load.value.map((db) => (
                 <DatabaseLine key={db.name} db={db} onFix={() => setFixing(db.name)} />
               ))}
             </ul>

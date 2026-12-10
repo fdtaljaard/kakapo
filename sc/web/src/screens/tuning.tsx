@@ -90,7 +90,7 @@ function TuningPage({ serverId, database }: { serverId: number; database: string
   const version = useBuildVersion()
   const { status, fallback, copy, dismiss } = useCopy()
 
-  const server = load.kind === "ready" ? load.servers.find((s) => s.id === serverId) : undefined
+  const server = load.kind === "ready" ? load.value.find((s) => s.id === serverId) : undefined
   if (load.kind === "ready" && !server) return <NotFound what="This instance is not registered (any more)." />
 
   const r = t.report

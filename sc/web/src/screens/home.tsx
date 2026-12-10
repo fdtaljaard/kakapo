@@ -43,7 +43,7 @@ export function HomeScreen() {
       </main>
     )
   }
-  if (load.servers.length === 0) {
+  if (load.value.length === 0) {
     // First run: nothing in the database yet.
     return <SetupScreen onSaved={(server) => navigate(instancePath(server.id), { state: fromHome })} />
   }
@@ -54,7 +54,7 @@ export function HomeScreen() {
         <div className="flex items-center gap-2">
           <Database className="size-5" />
           <h1 className="text-lg font-semibold">Instances</h1>
-          <span className="text-sm text-muted-foreground">{load.servers.length}</span>
+          <span className="text-sm text-muted-foreground">{load.value.length}</span>
         </div>
         <Button asChild>
           <Link to="/servers/new">
@@ -64,7 +64,7 @@ export function HomeScreen() {
         </Button>
       </header>
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-        {load.servers.map((s) => (
+        {load.value.map((s) => (
           <ServerTile key={s.id} server={s} />
         ))}
       </div>

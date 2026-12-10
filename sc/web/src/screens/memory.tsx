@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useState } from "react"
+import { useState } from "react"
 import { Link, useParams, useSearchParams } from "react-router-dom"
 import { Database, Loader2, RotateCw } from "lucide-react"
 
-import { ApiError } from "@/api"
 import { memoryApi, type MemoryClerks, type MemoryDBs, type MemoryGlance, type MemoryPage, type MemoryView } from "@/api-memory"
 import { CopyButton, ReadingLine, SnapshotList, Verdict } from "@/components/memory-parts"
+import { useAsync } from "@/hooks/use-async"
 import { useSlowRead } from "@/hooks/use-slow-read"
 import { diffText, gbText, readWhen } from "@/lib/memory-format"
 import { PageCrumbs } from "@/components/page-crumbs"
@@ -27,40 +27,30 @@ export function MemoryScreen() {
   return <MemoryPageView key={id} serverId={id} />
 }
 
-type Load = { kind: "loading" } | { kind: "ready"; page: MemoryPage } | { kind: "error"; message: string; notFound: boolean }
-
 function MemoryPageView({ serverId }: { serverId: number }) {
   const { load: servers } = useServers()
-  const server = servers.kind === "ready" ? servers.servers.find((s) => s.id === serverId) : undefined
-  const [load, setLoad] = useState<Load>({ kind: "loading" })
+  const server = servers.kind === "ready" ? servers.value.find((s) => s.id === serverId) : undefined
   const [compare, setCompare] = useState<MemoryPage | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [readError, setReadError] = useState<string | null>(null)
   const slow = useSlowRead()
 
-  const open = useCallback(
-    (snapshotId?: number) => {
-      setLoad({ kind: "loading" })
-      memoryApi
-        .page(serverId, snapshotId)
-        .then((page) => setLoad({ kind: "ready", page }))
-        .catch((e: Error) =>
-          setLoad({ kind: "error", message: e.message, notFound: e instanceof ApiError && (e.status === 404 || e.status === 400) }),
-        )
-    },
-    [serverId],
-  )
   // ?snapshot=N (the What changed? screen's memory line, docs/phase5w-contract.md) opens that snapshot first.
   const [search] = useSearchParams()
-  const first = Number(search.get("snapshot")) || undefined
-  useEffect(() => open(first), [open]) // eslint-disable-line react-hooks/exhaustive-deps
+  const [snapshot, setSnapshot] = useState(() => Number(search.get("snapshot")) || undefined)
+  const { load, reload, set } = useAsync(() => memoryApi.page(serverId, snapshot), [serverId, snapshot])
+  // Opens one snapshot, or with no id the page as it is now; reads again even when it is the one shown.
+  const open = (snapshotId?: number) => {
+    setSnapshot(snapshotId)
+    reload()
+  }
 
   const readDatabases = async () => {
     setNotice(null)
     setReadError(null)
     try {
       const page = await slow.run((signal) => memoryApi.readDatabases(serverId, signal))
-      if (page) setLoad({ kind: "ready", page })
+      if (page) set(page)
       else setNotice("Stopped. SQL Server ended the read and nothing was kept.")
     } catch (e) {
       setReadError(e instanceof Error ? e.message : String(e))
@@ -75,9 +65,9 @@ function MemoryPageView({ serverId }: { serverId: number }) {
   }
 
   if (servers.kind === "ready" && !server) return <NotFound what="This instance is not registered (any more)." />
-  if (load.kind === "error" && load.notFound) return <NotFound what={load.message} />
+  if (load.kind === "error" && (load.status === 404 || load.status === 400)) return <NotFound what={load.message} />
 
-  const page = load.kind === "ready" ? load.page : null
+  const page = load.kind === "ready" ? load.value : null
   const view = page?.view
   const then = compare && compare.snapshotId !== page?.snapshotId ? compare.view : null
 

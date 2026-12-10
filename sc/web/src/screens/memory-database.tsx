@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useState } from "react"
+import { useState } from "react"
 import { useParams } from "react-router-dom"
 import { Database, RotateCw } from "lucide-react"
 
-import { ApiError } from "@/api"
-import { memoryApi, type DatabaseMemory, type DatabaseMemoryPage, type IndexCacheRow } from "@/api-memory"
+import { memoryApi, type DatabaseMemory, type IndexCacheRow } from "@/api-memory"
 import { CopyButton, ReadingLine, SnapshotList } from "@/components/memory-parts"
+import { useAsync } from "@/hooks/use-async"
 import { useSlowRead } from "@/hooks/use-slow-read"
 import { gbText, mbText, readWhen } from "@/lib/memory-format"
 import { PageCrumbs } from "@/components/page-crumbs"
@@ -28,39 +28,27 @@ export function MemoryDatabaseScreen() {
   return <DatabaseView key={`${id}/${database}`} serverId={id} database={database} />
 }
 
-type Load =
-  | { kind: "loading" }
-  | { kind: "ready"; page: DatabaseMemoryPage }
-  | { kind: "error"; message: string; notFound: boolean }
-
 function DatabaseView({ serverId, database }: { serverId: number; database: string }) {
   const { load: servers } = useServers()
-  const server = servers.kind === "ready" ? servers.servers.find((s) => s.id === serverId) : undefined
-  const [load, setLoad] = useState<Load>({ kind: "loading" })
+  const server = servers.kind === "ready" ? servers.value.find((s) => s.id === serverId) : undefined
   const [notice, setNotice] = useState<string | null>(null)
   const [readError, setReadError] = useState<string | null>(null)
   const slow = useSlowRead()
 
-  const open = useCallback(
-    (snapshotId?: number) => {
-      setLoad({ kind: "loading" })
-      memoryApi
-        .database(serverId, database, snapshotId)
-        .then((page) => setLoad({ kind: "ready", page }))
-        .catch((e: Error) =>
-          setLoad({ kind: "error", message: e.message, notFound: e instanceof ApiError && (e.status === 404 || e.status === 400) }),
-        )
-    },
-    [serverId, database],
-  )
-  useEffect(() => open(), [open])
+  const [snapshot, setSnapshot] = useState<number | undefined>(undefined)
+  const { load, reload, set } = useAsync(() => memoryApi.database(serverId, database, snapshot), [serverId, database, snapshot])
+  // Opens one snapshot, or with no id the last read; reads again even when it is the one shown.
+  const open = (snapshotId?: number) => {
+    setSnapshot(snapshotId)
+    reload()
+  }
 
   const read = async () => {
     setNotice(null)
     setReadError(null)
     try {
       const page = await slow.run((signal) => memoryApi.readDatabase(serverId, database, signal))
-      if (page) setLoad({ kind: "ready", page })
+      if (page) set(page)
       else setNotice("Stopped. SQL Server ended the read and nothing was kept.")
     } catch (e) {
       setReadError(e instanceof Error ? e.message : String(e))
@@ -68,9 +56,9 @@ function DatabaseView({ serverId, database }: { serverId: number; database: stri
   }
 
   if (servers.kind === "ready" && !server) return <NotFound what="This instance is not registered (any more)." />
-  if (load.kind === "error" && load.notFound) return <NotFound what={load.message} />
+  if (load.kind === "error" && (load.status === 404 || load.status === 400)) return <NotFound what={load.message} />
 
-  const page = load.kind === "ready" ? load.page : null
+  const page = load.kind === "ready" ? load.value : null
   const d = page?.detail ?? null
   const latest = page?.snapshots[0]?.id ?? 0
   const old = !!d && page!.snapshotId !== 0 && page!.snapshotId !== latest

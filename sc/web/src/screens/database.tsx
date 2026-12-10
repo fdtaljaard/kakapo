@@ -49,7 +49,7 @@ function DatabasePage({ serverId, database, shared }: { serverId: number; databa
 
   useScrollToHash(!!overview)
 
-  const server = load.kind === "ready" ? load.servers.find((s) => s.id === serverId) : undefined
+  const server = load.kind === "ready" ? load.value.find((s) => s.id === serverId) : undefined
   if (load.kind === "ready" && !server) return <NotFound what="This instance is not registered (any more)." />
 
   return (

@@ -1,9 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useMemo, useRef, useState } from "react"
 import { Link, useParams } from "react-router-dom"
 import { Check, Copy, Database, Loader2, RotateCw, Ruler, Square } from "lucide-react"
 
-import { ApiError } from "@/api"
-import { indexesApi, type IndexLens, type LensRow } from "@/api-indexes"
+import { indexesApi, type LensRow } from "@/api-indexes"
 import { queriesApi, type IndexShape, type QueryAction } from "@/api-queries"
 import { FixDialog } from "@/components/fix-dialog"
 import { StillRunningNotice } from "@/components/fix-progress"
@@ -15,6 +14,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Skeleton } from "@/components/ui/skeleton"
+import { useAsync } from "@/hooks/use-async"
 import { useServers } from "@/hooks/use-servers"
 import { formatWhen } from "@/lib/format"
 import { databasePagePath, instancePath, queryPath } from "@/lib/paths"
@@ -33,11 +33,6 @@ export function IndexesScreen() {
   return <IndexesPage key={`${id}/${database}`} serverId={id} database={database} />
 }
 
-type Load =
-  | { kind: "loading" }
-  | { kind: "ready"; lens: IndexLens }
-  | { kind: "error"; message: string; notFound: boolean }
-
 type Measure = { busy: boolean; shape?: IndexShape; error?: string }
 
 const keyOf = (r: LensRow) => `${r.schema}.${r.table}.${r.index}`
@@ -55,7 +50,7 @@ type Fixing = { fixId: string; title: string; options: Record<string, string> }
 
 function IndexesPage({ serverId, database }: { serverId: number; database: string }) {
   const { load: servers } = useServers()
-  const [load, setLoad] = useState<Load>({ kind: "loading" })
+  const { load, reload } = useAsync(() => indexesApi.candidates(serverId, database), [serverId, database])
   const [measures, setMeasures] = useState<Record<string, Measure>>({})
   // What the user ticked or unticked by hand; the rest follows the pre-tick rule.
   const [override, setOverride] = useState<Record<string, boolean>>({})
@@ -65,29 +60,9 @@ function IndexesPage({ serverId, database }: { serverId: number; database: strin
   const stopRef = useRef(false)
   const { status, fallback, copy, dismiss } = useCopy()
 
-  const read = useCallback(() => {
-    let cancelled = false
-    indexesApi
-      .candidates(serverId, database)
-      .then((lens) => !cancelled && setLoad({ kind: "ready", lens }))
-      .catch(
-        (e: Error) =>
-          !cancelled &&
-          setLoad({ kind: "error", message: e.message, notFound: e instanceof ApiError && (e.status === 404 || e.status === 400) }),
-      )
-    return () => {
-      cancelled = true
-    }
-  }, [serverId, database])
+  const server = servers.kind === "ready" ? servers.value.find((s) => s.id === serverId) : undefined
 
-  useEffect(() => {
-    setLoad({ kind: "loading" })
-    return read()
-  }, [read])
-
-  const server = servers.kind === "ready" ? servers.servers.find((s) => s.id === serverId) : undefined
-
-  const lens = load.kind === "ready" ? load.lens : null
+  const lens = load.kind === "ready" ? load.value : null
   const rows = lens?.rows ?? []
 
   // Measured rows first, by the pages a reorganise would save; the rest in the server's order.
@@ -154,8 +129,7 @@ function IndexesPage({ serverId, database }: { serverId: number; database: strin
     // What was measured is out of date once indexes moved or statistics changed.
     setMeasures({})
     setOverride({})
-    setLoad({ kind: "loading" })
-    read()
+    reload()
   }
 
   const measured = rows.filter((r) => measures[keyOf(r)]?.shape?.measured)
@@ -165,7 +139,7 @@ function IndexesPage({ serverId, database }: { serverId: number; database: strin
   const savedTotal = gains.reduce((n, r) => n + pagesSaved(measures[keyOf(r)].shape!), 0)
 
   if (servers.kind === "ready" && !server) return <NotFound what="This instance is not registered (any more)." />
-  if (load.kind === "error" && load.notFound) return <NotFound what={load.message} />
+  if (load.kind === "error" && (load.status === 404 || load.status === 400)) return <NotFound what={load.message} />
 
   return (
     <PageShell>
@@ -198,8 +172,7 @@ function IndexesPage({ serverId, database }: { serverId: number; database: strin
                 onClick={() => {
                   setMeasures({})
                   setOverride({})
-                  setLoad({ kind: "loading" })
-                  read()
+                  reload()
                 }}
               >
                 {load.kind === "loading" ? <Loader2 className="animate-spin" /> : <RotateCw />}

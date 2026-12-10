@@ -24,7 +24,7 @@ export function InstanceLayout() {
   // The registration's name and remembered database. Read again after the edit form, which may rename it;
   // the last one read stays in the tree meanwhile, so the tree does not blink.
   const [server, setServer] = useState<Server | undefined>(undefined)
-  const read = load.kind === "ready" ? load.servers.find((s) => s.id === id) : server
+  const read = load.kind === "ready" ? load.value.find((s) => s.id === id) : server
   if (read !== server) setServer(read)
   const [previous, setPrevious] = useState(location.pathname)
   if (previous !== location.pathname) {

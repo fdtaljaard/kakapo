@@ -51,7 +51,7 @@ const madeByWords = (k: { madeBy: string }) => (k.madeBy === "agent" ? "learned 
 
 export function SkillsScreen() {
   const { load } = useServers()
-  const servers = load.kind === "ready" ? load.servers : []
+  const servers = load.kind === "ready" ? load.value : []
 
   const [serverChoice, setServerChoice] = useState<string>(global)
   const [database, setDatabase] = useState("")

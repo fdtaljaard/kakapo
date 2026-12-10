@@ -37,7 +37,7 @@ type Load =
 
 function ChangesPageView({ serverId }: { serverId: number }) {
   const { load: servers } = useServers()
-  const server = servers.kind === "ready" ? servers.servers.find((s) => s.id === serverId) : undefined
+  const server = servers.kind === "ready" ? servers.value.find((s) => s.id === serverId) : undefined
   const [params, setParams] = useSearchParams()
   const problemAt = params.get("problemAt") ?? ""
   const who = (params.get("who") ?? "") as "" | "kakapo" | "outside"

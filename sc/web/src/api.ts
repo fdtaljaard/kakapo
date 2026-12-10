@@ -801,6 +801,8 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
     }
     throw new ApiError(message, res.status)
   }
+  // 204: done, and nothing to read (removing a skill).
+  if (res.status === 204) return undefined as T
   return (await res.json()) as T
 }
 

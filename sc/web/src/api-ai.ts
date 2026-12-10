@@ -104,20 +104,8 @@ export const aiApi = {
         database: p.server && p.database ? p.database : "",
       }),
     }),
-  // 204 with no body: request() would try to read JSON, so this one fetches itself.
-  removeSkill: async (id: number) => {
-    const res = await fetch(`/api/skills/${id}`, { method: "DELETE" })
-    if (!res.ok) {
-      let message = res.statusText
-      try {
-        const body = (await res.json()) as { error?: string }
-        if (body.error) message = body.error
-      } catch {
-        /* no JSON body */
-      }
-      throw new Error(message)
-    }
-  },
+  // 204 with no body.
+  removeSkill: (id: number) => request<void>(`/api/skills/${id}`, { method: "DELETE" }),
   ask: (question: string, p: SkillPlace) =>
     request<AskResult>("/api/agent/ask", {
       method: "POST",

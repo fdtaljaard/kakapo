@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useState } from "react"
 import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router-dom"
 import { ArrowRight, ChevronRight, History, Loader2, MemoryStick, Pencil, RotateCw, XCircle } from "lucide-react"
 
@@ -11,6 +11,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
+import { useAsync } from "@/hooks/use-async"
 import { useServers } from "@/hooks/use-servers"
 import { formatWhen, plural } from "@/lib/format"
 import { cameFromHome, changesPath, databasePagePath, editInstancePath, memoryPath } from "@/lib/paths"
@@ -28,7 +29,7 @@ function InstancePage({ serverId }: { serverId: number }) {
   const { load } = useServers()
   const location = useLocation()
 
-  const server = load.kind === "ready" ? load.servers.find((s) => s.id === serverId) : undefined
+  const server = load.kind === "ready" ? load.value.find((s) => s.id === serverId) : undefined
   if (load.kind === "ready" && !server) return <NotFound what="This instance is not registered (any more)." />
   if (server?.database && cameFromHome(location.state)) {
     return <Navigate to={databasePagePath(serverId, server.database)} replace />
@@ -139,32 +140,10 @@ function Dot() {
   return <span aria-hidden>·</span>
 }
 
-type Load =
-  | { kind: "loading" }
-  | { kind: "ready"; databases: DatabaseStatus[] }
-  | { kind: "error"; message: string }
-
 function DatabasePicker({ server }: { server: Server }) {
   const navigate = useNavigate()
-  const [load, setLoad] = useState<Load>({ kind: "loading" })
-  const [attempt, setAttempt] = useState(0)
+  const { load, reload } = useAsync(() => api.listDatabases(server.id), [server.id])
   const [picking, setPicking] = useState<string | null>(null)
-
-  useEffect(() => {
-    let cancelled = false
-    api
-      .listDatabases(server.id)
-      .then((databases) => !cancelled && setLoad({ kind: "ready", databases }))
-      .catch((e: Error) => !cancelled && setLoad({ kind: "error", message: e.message }))
-    return () => {
-      cancelled = true
-    }
-  }, [server.id, attempt])
-
-  function reload() {
-    setLoad({ kind: "loading" })
-    setAttempt((n) => n + 1)
-  }
 
   // Remember the choice on the registration, then open the database. Not remembering it only
   // means the next visit shows this list again, so a failure is logged and the page opens anyway.
@@ -208,19 +187,19 @@ function DatabasePicker({ server }: { server: Server }) {
     <section id="databases" className="grid scroll-mt-6 gap-2">
       <div className="flex items-center justify-between gap-2 text-sm text-muted-foreground">
         <span>
-          {load.databases.length === 0
+          {load.value.length === 0
             ? "No user databases on this server."
-            : `Pick a database · ${plural(load.databases.length, "user database", "user databases")}`}
+            : `Pick a database · ${plural(load.value.length, "user database", "user databases")}`}
         </span>
         <Button variant="ghost" size="xs" onClick={reload}>
           <RotateCw />
           Refresh
         </Button>
       </div>
-      {load.databases.length > 0 && (
+      {load.value.length > 0 && (
         <Card className="py-0 gap-0">
           <ul className="divide-y">
-            {load.databases.map((db) => (
+            {load.value.map((db) => (
               <li key={db.name}>
                 <DatabaseRow
                   serverId={server.id}

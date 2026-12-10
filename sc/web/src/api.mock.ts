@@ -9,6 +9,9 @@ import { mockTables, withArchives } from "./api-tables.mock"
 import { mockTuning, withRecordedChanges } from "./api-tuning.mock"
 import { mockHelpers } from "./api-helpers.mock"
 import { mockChanges } from "./api-changes.mock"
+import { mockAI } from "./api-ai.mock"
+import { mockLoad } from "./api-load.mock"
+import { mockMemory } from "./api-memory.mock"
 import { designDetail, mockDesign } from "./api-design.mock"
 
 // Dev-only fixture backend. Loaded by api.ts only when import.meta.env.DEV and VITE_MOCK_API=1,
@@ -2534,6 +2537,9 @@ const featureMocks: FeatureMock[] = [
   mockTuning,
   mockHelpers,
   mockChanges,
+  mockAI,
+  mockLoad,
+  mockMemory,
 ]
 
 // Every fix preview carries a token and every apply must send it back, as the backend has it

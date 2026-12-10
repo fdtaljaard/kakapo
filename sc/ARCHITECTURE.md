@@ -112,8 +112,15 @@ sample is one request that answers when the sample is done.
 - **Clients.** `api.ts` holds `request`, the shared types and the core client; each feature has its own
   `api-<feature>.ts`. Types are written by hand to match the Go JSON.
 - **Mocks.** `VITE_MOCK_API=1 npm run dev` serves fixtures from `api.mock.ts` and the `api-<feature>.mock.ts`
-  files listed in `featureMocks`. Production builds carry no mock code. The AI, skills, load and memory
-  clients have no mock yet.
+  files listed in `featureMocks`. Production builds carry no mock code. Every client has a mock except the
+  presence stream (`/api/events`), which answers 502 in mock mode and is ignored. A mock's switches are
+  `localStorage` keys named at the top of its file (`mock.aiNoKey`, `mock.memoryFails`, ...).
+- **A read from the server** that a screen simply shows (loading, ready, failed, try again) goes through
+  `hooks/use-async.ts`: `useAsync(read, deps)` gives `{ load, reload, set }`, and a failure carries the
+  server's status so a screen can tell "no such thing" from "could not read". Four reads keep their own
+  code because they keep the last answer on screen while a newer one is read: the card
+  (`use-card-detail.ts`), the overview (`use-overview.ts`), the load strip (`use-load.ts`) and the What
+  changed? list (`screens/changes.tsx`). The fix dialog's steps are a wizard, not a read.
 - **The fix dialog** (`components/fix-dialog.tsx`) has no per-fix code: it draws whatever the preview carries.
 - **A finding** is drawn by `components/finding-card.tsx` for every card. Its Copy text is not built here:
   Go writes it (`domain/handover.go`, `Finding.Handover`) and the page copies it. The service puts it on every
@@ -272,7 +279,7 @@ The loop (`ai/agent.go`) is not touched.
 
 | What | How |
 |---|---|
-| Everything | `go build ./...`, `go vet ./...`, `go test ./...`; in `web`: `npx tsc -b`, `npx oxlint` |
+| Everything | `.\check.ps1`: in `web` the lint (`oxlint`), the test and the build (`tsc -b`, then vite), then `go build ./...`, `go vet ./...`, `go test ./...`. It stops at the first step that fails |
 | Judgement and statements | `domain` unit tests with fixed facts |
 | Routes | `api` tests against a real store and no SQL Server (a server that cannot be reached answers 502) |
 | Cards | Every card has a reader (`service/card_test.go`); a stored report never changes a card's colour (`domain`); a card read is stored only on change, also after the file is reopened and on a file that held reads before (`store/card_test.go`) |
@@ -280,9 +287,11 @@ The loop (`ai/agent.go`) is not touched.
 | A real server | Live tests in `collect` and `service`, skipped unless `SQLMONITOR_TEST_HOST` (and usually `SQLMONITOR_TEST_DB`) is set; each phase's own switch (`SQLMONITOR_TEST_5W`, `SQLMONITOR_TEST_TOKEN`, ...) is named in its test |
 | Screens without a server | Mock mode (section 6) |
 | A finding's Copy text | `domain/handover_test.go`; on a real server, `service/handover_live_test.go` (every finding sent has its text; no stored card read or report has one, as far as that server has findings in them) |
-| The frontend's one test | `node --experimental-strip-types --test scripts/handover.test.ts` in `web`: what the page still words about Copy, and the two rules it shares with Go's text, pinned with the same cases |
+| The frontend's one test | `npm test` in `web` (`node --experimental-strip-types --test scripts/handover.test.ts`): what the page still words about Copy, and the two rules it shares with Go's text, pinned with the same cases |
 
-Nothing runs these on push yet (step 7 of the review).
+On push and on a pull request GitHub runs the same script on a Windows runner (`.github/workflows/check.yml`
+at the repository root). The live tests do not run there: nothing sets `SQLMONITOR_TEST_HOST`. `gofmt` is
+not part of the check: nine older files do not pass it yet.
 
 Test fixtures and examples use neutral names. The repository is public: no client's server, database or
 person is named in code, tests or documents.
