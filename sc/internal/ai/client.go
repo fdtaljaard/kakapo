@@ -1,6 +1,7 @@
 // Package ai is kakapo's AI (docs/phase5y-contract.md): the Anthropic client (client.go) and the SQL
-// agent's loop (agent.go). It keeps no state and stores nothing: the key, the model and the skills
-// come from the service, which owns them. The approach is Cockatoo's.
+// agent's loop (agent.go) over a list of tools (tool.go). It keeps no state and stores nothing: the key,
+// the model, the skills and the tools come from the service, which owns them. Anthropic's SDK is
+// imported here and nowhere else in kakapo. The approach is Cockatoo's.
 package ai
 
 import (
@@ -66,13 +67,26 @@ type Client struct {
 	model string
 }
 
-// NewClient returns a client for key and model. extra is for the tests, which point it at a stand-in
-// server with option.WithBaseURL.
-func NewClient(key, model string, extra ...option.RequestOption) *Client {
-	opts := append([]option.RequestOption{
+// Endpoint is where a client calls. The zero value is Anthropic itself, which is what the app always
+// uses: the address is never read from the environment, a setting or a request. Only tests set it, to
+// a stand-in server on this machine, with no retries so a scripted failure fails at once.
+type Endpoint struct {
+	BaseURL   string
+	NoRetries bool
+}
+
+// NewClient returns a client for key and model, calling at.
+func NewClient(key, model string, at Endpoint) *Client {
+	opts := []option.RequestOption{
 		option.WithoutEnvironmentDefaults(),
 		option.WithAPIKey(key),
-	}, extra...)
+	}
+	if at.BaseURL != "" {
+		opts = append(opts, option.WithBaseURL(at.BaseURL))
+	}
+	if at.NoRetries {
+		opts = append(opts, option.WithMaxRetries(0))
+	}
 	return &Client{c: anthropic.NewClient(opts...), model: model}
 }
 

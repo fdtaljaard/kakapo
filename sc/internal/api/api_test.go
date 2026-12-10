@@ -41,7 +41,7 @@ func TestServerAndDatabaseDecodesName(t *testing.T) {
 
 func TestRoutesRejectBadIDAndKeepSPA(t *testing.T) {
 	ui := fstest.MapFS{"index.html": {Data: []byte("<html>app</html>")}}
-	h := Handler(nil, ui) // the 400 paths never reach the service
+	h := Handler(nil, nil, ui) // the 400 paths never reach the service
 
 	for _, c := range []struct{ method, path string }{
 		{http.MethodGet, "/api/servers/abc/databases"},

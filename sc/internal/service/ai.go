@@ -6,18 +6,19 @@ import (
 	"strings"
 	"time"
 
-	"github.com/anthropics/anthropic-sdk-go/v2/option"
-
 	"sqlmonitor/internal/ai"
 	"sqlmonitor/internal/cred"
 	"sqlmonitor/internal/domain"
 	"sqlmonitor/internal/store"
 )
 
-// The AI (docs/phase5y-contract.md): the provider key, the model, the SQL agent and its skills. The
-// key lives in Credential Manager and goes no further than the client this file makes: it is never
-// written to the data file, the log, or an answer to the browser. The data file keeps the model and
-// the key's hint.
+// The AI (docs/phase5y-contract.md): the provider key, the model and the SQL agent. The key lives in
+// Credential Manager and goes no further than the client this file makes: it is never written to the
+// data file, the log, or an answer to the browser. The data file keeps the model and the key's hint.
+//
+// The AI is its own type beside the Service, built in main (docs/architecture-review-2026-12-09.md,
+// sections 5.7 and 10). It reaches the rest of kakapo only through AgentReach (ai_tools.go), which the
+// Service satisfies. Skills are case-file data like any other and stay on the Service (below).
 
 const (
 	settingAIModel   = "ai.anthropic.model"
@@ -27,16 +28,19 @@ const (
 	aiAskTimeout   = 5 * time.Minute
 )
 
-// aiConfig is the AI's key store and, for the tests, options for every client (a stand-in server).
-type aiConfig struct {
+// AI is kakapo's AI: its key, its model and the SQL agent.
+type AI struct {
+	store *store.Store
 	keys  cred.KeyStore
-	extra []option.RequestOption
+	reach AgentReach
+	// at is where the client calls: Anthropic, always. Only the tests set it, to a stand-in server.
+	at ai.Endpoint
 }
 
-// SetAI gives the service its key store; main passes Credential Manager, the tests a map and a
-// stand-in Anthropic server.
-func (s *Service) SetAI(keys cred.KeyStore, extra ...option.RequestOption) {
-	s.ai = aiConfig{keys: keys, extra: extra}
+// NewAI builds the AI on the case file st, with its key in keys (main passes Credential Manager) and
+// reach as everything of kakapo its tools can get to (main passes the Service).
+func NewAI(st *store.Store, keys cred.KeyStore, reach AgentReach) *AI {
+	return &AI{store: st, keys: keys, reach: reach}
 }
 
 // AISettings is what the AI screen shows. It never carries the key.
@@ -52,23 +56,23 @@ type AISettings struct {
 var errNoAIKey = newError(KindConflict, "No Anthropic API key is saved. Add one on the AI screen.")
 
 // AISettings returns the AI settings. Before any setup there is no key and the model is the default.
-func (s *Service) AISettings(ctx context.Context) (AISettings, error) {
-	model, err := s.aiModel(ctx)
+func (a *AI) AISettings(ctx context.Context) (AISettings, error) {
+	model, err := a.aiModel(ctx)
 	if err != nil {
 		return AISettings{}, err
 	}
 	out := AISettings{Provider: ai.Provider, Model: model, ModelName: ai.ModelName(model), Models: ai.Models}
-	if _, err := s.aiKey(); err == nil {
+	if _, err := a.aiKey(); err == nil {
 		out.HasKey = true
-		if out.KeyHint, err = s.store.Setting(ctx, settingAIKeyHint); err != nil {
+		if out.KeyHint, err = a.store.Setting(ctx, settingAIKeyHint); err != nil {
 			return AISettings{}, err
 		}
 	}
 	return out, nil
 }
 
-func (s *Service) aiModel(ctx context.Context) (string, error) {
-	model, err := s.store.Setting(ctx, settingAIModel)
+func (a *AI) aiModel(ctx context.Context) (string, error) {
+	model, err := a.store.Setting(ctx, settingAIModel)
 	if err != nil {
 		return "", err
 	}
@@ -79,11 +83,11 @@ func (s *Service) aiModel(ctx context.Context) (string, error) {
 }
 
 // aiKey reads the saved key; errNoAIKey when there is none.
-func (s *Service) aiKey() (string, error) {
-	if s.ai.keys == nil {
+func (a *AI) aiKey() (string, error) {
+	if a.keys == nil {
 		return "", errNoAIKey
 	}
-	key, err := s.ai.keys.Key(ai.Provider)
+	key, err := a.keys.Key(ai.Provider)
 	if err != nil || key == "" {
 		return "", errNoAIKey
 	}
@@ -92,81 +96,81 @@ func (s *Service) aiKey() (string, error) {
 
 // SaveAIKey checks the key with Anthropic (free) and, only when it is accepted, stores it in
 // Credential Manager and keeps its hint. A key that is not accepted changes nothing.
-func (s *Service) SaveAIKey(ctx context.Context, key string) (AISettings, error) {
+func (a *AI) SaveAIKey(ctx context.Context, key string) (AISettings, error) {
 	key = strings.Join(strings.Fields(key), "") // a pasted key often brings a space or a line break
 	if key == "" {
 		return AISettings{}, newError(KindInvalid, "Paste your Anthropic API key.")
 	}
-	if s.ai.keys == nil {
+	if a.keys == nil {
 		return AISettings{}, newError(KindConflict, "This build cannot store an API key.")
 	}
-	model, err := s.aiModel(ctx)
+	model, err := a.aiModel(ctx)
 	if err != nil {
 		return AISettings{}, err
 	}
 	checkCtx, cancel := context.WithTimeout(ctx, aiCheckTimeout)
 	defer cancel()
-	if err := ai.NewClient(key, model, s.ai.extra...).Check(checkCtx); err != nil {
+	if err := ai.NewClient(key, model, a.at).Check(checkCtx); err != nil {
 		return AISettings{}, aiErr(err)
 	}
-	if err := s.ai.keys.SetKey(ai.Provider, key); err != nil {
+	if err := a.keys.SetKey(ai.Provider, key); err != nil {
 		return AISettings{}, newError(KindConflict, "Credential Manager did not store the key: %v", err)
 	}
-	if err := s.store.SetSetting(ctx, settingAIKeyHint, keyHint(key)); err != nil {
+	if err := a.store.SetSetting(ctx, settingAIKeyHint, keyHint(key)); err != nil {
 		return AISettings{}, err
 	}
-	return s.AISettings(ctx)
+	return a.AISettings(ctx)
 }
 
 // RemoveAIKey deletes the key from Credential Manager, and its hint. AI is then off.
-func (s *Service) RemoveAIKey(ctx context.Context) (AISettings, error) {
-	if s.ai.keys != nil {
-		if err := s.ai.keys.DeleteKey(ai.Provider); err != nil {
+func (a *AI) RemoveAIKey(ctx context.Context) (AISettings, error) {
+	if a.keys != nil {
+		if err := a.keys.DeleteKey(ai.Provider); err != nil {
 			return AISettings{}, newError(KindConflict, "Credential Manager did not delete the key: %v", err)
 		}
 	}
-	if err := s.store.SetSetting(ctx, settingAIKeyHint, ""); err != nil {
+	if err := a.store.SetSetting(ctx, settingAIKeyHint, ""); err != nil {
 		return AISettings{}, err
 	}
-	return s.AISettings(ctx)
+	return a.AISettings(ctx)
 }
 
 // SetAIModel picks the model. With a key saved, the model is checked with it first (free), so a model
 // the key cannot use is never saved.
-func (s *Service) SetAIModel(ctx context.Context, model string) (AISettings, error) {
+func (a *AI) SetAIModel(ctx context.Context, model string) (AISettings, error) {
 	if !ai.KnownModel(model) {
 		return AISettings{}, newError(KindInvalid, "unknown model %q", model)
 	}
-	if key, err := s.aiKey(); err == nil {
+	if key, err := a.aiKey(); err == nil {
 		checkCtx, cancel := context.WithTimeout(ctx, aiCheckTimeout)
 		defer cancel()
-		if err := ai.NewClient(key, model, s.ai.extra...).Check(checkCtx); err != nil {
+		if err := ai.NewClient(key, model, a.at).Check(checkCtx); err != nil {
 			return AISettings{}, aiErr(err)
 		}
 	}
-	if err := s.store.SetSetting(ctx, settingAIModel, model); err != nil {
+	if err := a.store.SetSetting(ctx, settingAIModel, model); err != nil {
 		return AISettings{}, err
 	}
-	return s.AISettings(ctx)
+	return a.AISettings(ctx)
 }
 
 // aiClient is the one way in for everything that calls the AI: a client only when a key is saved.
-func (s *Service) aiClient(ctx context.Context) (*ai.Client, error) {
-	key, err := s.aiKey()
+func (a *AI) aiClient(ctx context.Context) (*ai.Client, error) {
+	key, err := a.aiKey()
 	if err != nil {
 		return nil, err
 	}
-	model, err := s.aiModel(ctx)
+	model, err := a.aiModel(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return ai.NewClient(key, model, s.ai.extra...), nil
+	return ai.NewClient(key, model, a.at), nil
 }
 
 // AITestMessage sends one short message with the saved key: the proof that a real request works end
 // to end, which the free check does not give. It costs a little on the user's key.
-func (s *Service) AITestMessage(ctx context.Context) (ai.Reply, error) {
-	c, err := s.aiClient(ctx)
+func (a *AI) AITestMessage(ctx context.Context) (ai.Reply, error) {
+	c, err := a.aiClient(ctx)
 	if err != nil {
 		return ai.Reply{}, err
 	}
@@ -182,7 +186,7 @@ func (s *Service) AITestMessage(ctx context.Context) (ai.Reply, error) {
 	if err != nil {
 		call.Error = err.Error()
 	}
-	if logErr := s.store.LogAICall(ctx, call); logErr != nil && err == nil {
+	if logErr := a.store.LogAICall(ctx, call); logErr != nil && err == nil {
 		return ai.Reply{}, logErr
 	}
 	if err != nil {
@@ -277,61 +281,63 @@ func (s *Service) RemoveSkill(ctx context.Context, id int64) error {
 
 // --- The SQL agent ---
 
+// AgentAnswer is the agent's answer with what it used.
+type AgentAnswer struct {
+	ai.AskResult
+	SkillsRead  []string       `json:"skillsRead"`
+	SkillsSaved []domain.Skill `json:"skillsSaved"`
+}
+
 // AskAgent asks the SQL agent one question, with the skills of serverID and database (0 and "" for
 // global only). The agent may save skills; each ask writes one ai_call row. Nothing that names the
-// server leaves the machine: the agent is told "this server" and "this database".
-func (s *Service) AskAgent(ctx context.Context, question string, serverID int64, database string) (ai.AskResult, error) {
+// server leaves the machine: the agent is told "this server" and "this database". The answer carries
+// what was done even when err is set, so a skill saved before a failure is still reported.
+func (a *AI) AskAgent(ctx context.Context, question string, serverID int64, database string) (AgentAnswer, error) {
+	out := AgentAnswer{SkillsRead: []string{}, SkillsSaved: []domain.Skill{}}
 	question = strings.TrimSpace(question)
 	if question == "" {
-		return ai.AskResult{}, newError(KindInvalid, "Type a question for the agent.")
+		return out, newError(KindInvalid, "Type a question for the agent.")
 	}
 	if len(question) > 8000 {
-		return ai.AskResult{}, newError(KindInvalid, "Keep the question under 8,000 characters.")
+		return out, newError(KindInvalid, "Keep the question under 8,000 characters.")
 	}
-	skills, err := s.Skills(ctx, serverID, database)
+	skills, err := a.reach.Skills(ctx, serverID, database)
 	if err != nil {
-		return ai.AskResult{}, err
+		return out, err
 	}
-	c, err := s.aiClient(ctx)
+	c, err := a.aiClient(ctx)
 	if err != nil {
-		return ai.AskResult{}, err
+		return out, err
 	}
+	use := &agentUse{}
 	in := ai.AskInput{
-		Question: question, Skills: skills, OnServer: serverID > 0, OnDatabase: database != "",
-		Save: func(ctx context.Context, d ai.SkillDraft) (domain.Skill, error) {
-			k := domain.Skill{
-				Name: strings.TrimSpace(d.Name), Description: strings.Join(strings.Fields(d.Description), " "),
-				Body: strings.TrimSpace(d.Body), Scope: d.Scope, MadeBy: domain.SkillByAgent, Note: strings.TrimSpace(d.Note),
-			}
-			switch d.Scope {
-			case domain.SkillServer:
-				k.ServerID = serverID
-			case domain.SkillDatabase:
-				k.ServerID, k.Database = serverID, database
-			}
-			return s.saveSkill(ctx, k)
-		},
+		Question: question,
+		Context:  domain.SkillCatalogue(skills, serverID > 0, database != ""),
+		Tools:    agentTools(a.reach, serverID, database, skills, use),
 	}
 	askCtx, cancel := context.WithTimeout(ctx, aiAskTimeout)
 	defer cancel()
 	res, err := c.Agent(askCtx, in)
+	out.AskResult = res
+	out.SkillsRead = append(out.SkillsRead, use.skillsRead...)
+	out.SkillsSaved = append(out.SkillsSaved, use.skillsSaved...)
 
 	call := store.AICall{Purpose: "agent", Model: res.Model, ServerID: serverID, Database: database, Rounds: res.Rounds,
-		InputTokens: res.InputTokens, OutputTokens: res.OutputTokens, SkillsRead: res.SkillsRead,
+		InputTokens: res.InputTokens, OutputTokens: res.OutputTokens, SkillsRead: out.SkillsRead,
 		Question: question, Answer: res.Answer}
-	for _, k := range res.SkillsSaved {
+	for _, k := range out.SkillsSaved {
 		call.SkillsSaved = append(call.SkillsSaved, k.Name)
 	}
 	if err != nil {
 		call.Error = err.Error()
 	}
-	if logErr := s.store.LogAICall(ctx, call); logErr != nil && err == nil {
-		return res, logErr
+	if logErr := a.store.LogAICall(ctx, call); logErr != nil && err == nil {
+		return out, logErr
 	}
 	if err != nil {
-		return res, aiErr(err)
+		return out, aiErr(err)
 	}
-	return res, nil
+	return out, nil
 }
 
 // aiErr turns the AI's own failures (Anthropic refused, could not be reached, Claude declined) into

@@ -3,6 +3,7 @@ module sqlmonitor
 go 1.25.0
 
 require (
+	github.com/anthropics/anthropic-sdk-go/v2 v2.14.0
 	github.com/danieljoos/wincred v1.2.3
 	github.com/duckdb/duckdb-go/v2 v2.20000.0
 	github.com/golang-sql/sqlexp v0.1.0
@@ -11,7 +12,6 @@ require (
 )
 
 require (
-	github.com/anthropics/anthropic-sdk-go/v2 v2.14.0 // indirect
 	github.com/apache/arrow-go/v18 v18.5.1 // indirect
 	github.com/bahlo/generic-list-go v0.2.0 // indirect
 	github.com/buger/jsonparser v1.1.2 // indirect

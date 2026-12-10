@@ -128,3 +128,46 @@ func TestSkillsInScope(t *testing.T) {
 		}
 	}
 }
+
+// What the agent is told about an ask: each of the three places a question can be about, and the
+// skills by their scope in words. No server or database is ever named.
+func TestSkillCatalogue(t *testing.T) {
+	skills := []Skill{
+		{Name: "how-we-work", Description: "House rules.", Scope: SkillGlobal},
+		{Name: "the-cluster", Description: "About this instance.", Scope: SkillServer, ServerID: 7},
+		{Name: "month-end-load", Description: "When month end runs.", Scope: SkillDatabase, ServerID: 7, Database: "Sales"},
+	}
+	got := SkillCatalogue(skills, true, true)
+	want := "The question is about one database on one SQL Server instance (\"this database\", \"this server\").\n\n" +
+		"Skills you can read:\n" +
+		"- how-we-work (global): House rules.\n" +
+		"- the-cluster (this server): About this instance.\n" +
+		"- month-end-load (this database): When month end runs.\n"
+	if got != want {
+		t.Errorf("a database ask:\n%s\nwant:\n%s", got, want)
+	}
+	if strings.Contains(got, "Sales") || strings.Contains(got, "7") {
+		t.Errorf("the catalogue names the place: %s", got)
+	}
+	if got := SkillCatalogue(skills[:2], true, false); !strings.HasPrefix(got, "The question is about one SQL Server instance (\"this server\"), no particular database.\n\nSkills you can read:\n- how-we-work (global)") {
+		t.Errorf("a server ask: %s", got)
+	}
+	if got, want := SkillCatalogue(nil, false, false), "The question is about no particular server: only global skills apply, and you may save only global skills.\n\nSkills you can read:\n(none yet)\n"; got != want {
+		t.Errorf("an ask about no server: %q", got)
+	}
+}
+
+func TestSkillScopesFor(t *testing.T) {
+	for _, c := range []struct {
+		onServer, onDatabase bool
+		want                 string
+	}{
+		{false, false, "global"},
+		{true, false, "global,server"},
+		{true, true, "global,server,database"},
+	} {
+		if got := strings.Join(SkillScopesFor(c.onServer, c.onDatabase), ","); got != c.want {
+			t.Errorf("SkillScopesFor(%v, %v) = %s, want %s", c.onServer, c.onDatabase, got, c.want)
+		}
+	}
+}

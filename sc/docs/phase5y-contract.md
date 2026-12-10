@@ -273,15 +273,18 @@ Both screens follow DESIGN.md: sentence first, no shadows, light and dark.
 
 Each part follows kakapo's layers.
 
-- **`internal/ai`**: the client and the agent's loop. It depends on a small interface for skills, not on the
-  store.
+- **`internal/ai`**: the client and the agent's loop over a list of tools (`ai.Tool`). It knows no tool by
+  name and nothing of skills or the store, and it is the only package that imports Anthropic's SDK.
 - **`internal/domain/skill.go`**: parsing and checking a SKILL.md, and choosing the skills a scope sees. This is
   pure code, unit-tested.
 - **`internal/store`**:
   - `skill_version` and `ai_call` (a schema migration);
   - the AI settings rows in `setting`.
 - **`internal/cred`**: one more target, for the provider key.
-- **`internal/service`**: wires the key, the settings, the client, the agent and the skills.
+- **`internal/service`**: the skills on `Service`; the key, the settings, the client and the agent on `AI`,
+  its own type built in `main`; the agent's tools in `ai_tools.go`, built from `AgentReach`
+  (`ARCHITECTURE.md`, section 7; changed by step 3 of the review, 2026-12-09. What the agent sends and answers is the same, but for one
+  thing: an ask refused before it starts answers with empty lists of skills, not null).
 - **`internal/api/ai.go`**: the routes above.
 - **The frontend**:
   - `web/src/api-ai.ts`;

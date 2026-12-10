@@ -27,11 +27,11 @@ minimum; 4 to 7 can interleave with the first AI tools but are not skipped.
 
 | # | Step | State |
 |---|---|---|
-| 0 | Commit phase 5y, tidy the tree | Phase 5y committed 2026-12-09. Still open: `go.mod` lists the Anthropic SDK as indirect (`go mod tidy` moves it; do it with step 3, which touches that import), and a stale agent worktree under `.claude/worktrees` waits for the owner's say before it is removed |
+| 0 | Commit phase 5y, tidy the tree | Phase 5y committed 2026-12-09; the Anthropic SDK is a direct requirement in `go.mod` since step 3. Still open: a stale agent worktree under `.claude/worktrees` waits for the owner's say before it is removed |
 | 1 | The localhost guard and the preview token on Apply | Built 2026-12-09 |
 | 2 | `ARCHITECTURE.md`, this file, SCOPE corrected; decide Share | Done 2026-12-09. Share is out of version 1 (SCOPE section 8) |
-| 3 | The AI's tools as a table and the AI as its own type, with a test that no tool applies a fix | Next |
-| 4 | One card path, the card page as a frame, card reads stored only on change | |
+| 3 | The AI's tools as a table and the AI as its own type, with a test that no tool applies a fix | Built 2026-12-09: `ai.Tool`, `service.AI`, `service.AgentReach`, the SDK only in `internal/ai`, loop tests. The request to Anthropic is unchanged (pinned for one ask in `testdata/agent_request.json`); the answer to the browser differs in one place: an ask refused before it starts now carries empty lists of skills, not null |
+| 4 | One card path, the card page as a frame, card reads stored only on change | Next |
 | 5 | Knowledge records and one finding builder, one card at a time | |
 | 6 | Finding hand-over text built in Go | |
 | 7 | A safety net: checks on push, mocks for the AI, skills, load and memory clients, one `useAsync` hook | |

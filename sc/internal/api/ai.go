@@ -11,10 +11,11 @@ import (
 
 // aiRoutes are the AI settings, the skills and the SQL agent (docs/phase5y-contract.md). The API key
 // comes in on PUT /api/ai/key and never goes out: the settings carry only whether a key is saved and
-// its hint.
-func aiRoutes(mux *http.ServeMux, svc *service.Service) {
+// its hint. The skills are case-file data and come from the service; the key, the model and the agent
+// are the AI's.
+func aiRoutes(mux *http.ServeMux, svc *service.Service, assistant *service.AI) {
 	mux.HandleFunc("GET /api/ai", func(w http.ResponseWriter, r *http.Request) {
-		settings, err := svc.AISettings(r.Context())
+		settings, err := assistant.AISettings(r.Context())
 		if err != nil {
 			writeError(w, statusFor(err), err)
 			return
@@ -31,7 +32,7 @@ func aiRoutes(mux *http.ServeMux, svc *service.Service) {
 			writeError(w, http.StatusBadRequest, err)
 			return
 		}
-		settings, err := svc.SaveAIKey(r.Context(), in.Key)
+		settings, err := assistant.SaveAIKey(r.Context(), in.Key)
 		if err != nil {
 			writeError(w, statusFor(err), err)
 			return
@@ -40,7 +41,7 @@ func aiRoutes(mux *http.ServeMux, svc *service.Service) {
 	})
 
 	mux.HandleFunc("DELETE /api/ai/key", func(w http.ResponseWriter, r *http.Request) {
-		settings, err := svc.RemoveAIKey(r.Context())
+		settings, err := assistant.RemoveAIKey(r.Context())
 		if err != nil {
 			writeError(w, statusFor(err), err)
 			return
@@ -56,7 +57,7 @@ func aiRoutes(mux *http.ServeMux, svc *service.Service) {
 			writeError(w, http.StatusBadRequest, err)
 			return
 		}
-		settings, err := svc.SetAIModel(r.Context(), in.Model)
+		settings, err := assistant.SetAIModel(r.Context(), in.Model)
 		if err != nil {
 			writeError(w, statusFor(err), err)
 			return
@@ -66,7 +67,7 @@ func aiRoutes(mux *http.ServeMux, svc *service.Service) {
 
 	// One short message with the saved key. It costs a little on the user's key.
 	mux.HandleFunc("POST /api/ai/test-message", func(w http.ResponseWriter, r *http.Request) {
-		reply, err := svc.AITestMessage(r.Context())
+		reply, err := assistant.AITestMessage(r.Context())
 		if err != nil {
 			writeError(w, statusFor(err), err)
 			return
@@ -145,7 +146,7 @@ func aiRoutes(mux *http.ServeMux, svc *service.Service) {
 			writeError(w, http.StatusBadRequest, err)
 			return
 		}
-		res, err := svc.AskAgent(r.Context(), in.Question, in.Server, in.Database)
+		res, err := assistant.AskAgent(r.Context(), in.Question, in.Server, in.Database)
 		if err != nil {
 			// What the agent did before it failed (a skill saved) still matters to the screen.
 			writeJSON(w, statusFor(err), map[string]any{"error": err.Error(), "partial": res})

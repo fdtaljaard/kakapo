@@ -10,7 +10,7 @@ import (
 
 // What the exe serves has the guard around all of it: the routes and the event stream.
 func TestAppIsGuarded(t *testing.T) {
-	h := App(nil, fstest.MapFS{"index.html": {Data: []byte("<html></html>")}}, &Presence{})
+	h := App(nil, nil, fstest.MapFS{"index.html": {Data: []byte("<html></html>")}}, &Presence{})
 	get := func(host, path string) int {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		req.Host = host
@@ -24,6 +24,24 @@ func TestAppIsGuarded(t *testing.T) {
 	for _, path := range []string{"/api/health", "/api/events", "/api/servers", "/"} {
 		if code := get("elsewhere.example:7331", path); code != http.StatusForbidden {
 			t.Errorf("GET %s under another name: %d, want 403", path, code)
+		}
+	}
+	// The AI's routes are behind the same guard: the ask spends the user's key, and the key route
+	// replaces it (docs/architecture-review-2026-12-09.md, 5.1). Another site's page is refused before
+	// the AI is reached (it is nil here: reaching it would panic).
+	for _, c := range []struct{ method, path string }{
+		{http.MethodPost, "/api/agent/ask"},
+		{http.MethodPut, "/api/ai/key"},
+		{http.MethodGet, "/api/ai"},
+	} {
+		req := httptest.NewRequest(c.method, c.path, strings.NewReader(`{"question":"hi","key":"k"}`))
+		req.Host = "127.0.0.1:7331"
+		req.Header.Set("Origin", "https://elsewhere.example")
+		req.Header.Set("Sec-Fetch-Site", "cross-site")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("%s %s from another site: %d, want 403", c.method, c.path, rec.Code)
 		}
 	}
 }

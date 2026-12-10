@@ -1,0 +1,122 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"sqlmonitor/internal/ai"
+	"sqlmonitor/internal/domain"
+)
+
+// The SQL agent's tools (docs/architecture-review-2026-12-09.md, section 10). A tool is one record in
+// agentTools, beside the service function it wraps: adding one is a record here and, when it reaches
+// something new, a method on AgentReach. The loop in internal/ai is not touched.
+//
+// The rule (SCOPE.md, rule 3): the agent reads, and may draft a change for a person to preview. It
+// never applies anything. That is kept by what the tools can reach: they are built from AgentReach,
+// which has no way to change a SQL Server, and never from the Service itself. ai_tools_test.go holds
+// the list of what every tool and every method of AgentReach changes; a new one fails there until it
+// is written down.
+
+// AgentReach is everything of kakapo the agent's tools can reach.
+type AgentReach interface {
+	// Skills are the skills an ask about serverID and database sees.
+	Skills(ctx context.Context, serverID int64, database string) ([]domain.Skill, error)
+	// SaveAgentSkill writes a skill the agent learned into the case file.
+	SaveAgentSkill(ctx context.Context, serverID int64, database string, d domain.SkillDraft) (domain.Skill, error)
+}
+
+// agentUse is what one ask's tools did, for the answer and the log. One per ask, never shared.
+type agentUse struct {
+	skillsRead  []string
+	skillsSaved []domain.Skill
+}
+
+// agentTools are the tools of one ask about serverID and database (0 and "" for no server), with the
+// skills that ask sees. What they do is noted in use.
+func agentTools(reach AgentReach, serverID int64, database string, skills []domain.Skill, use *agentUse) []ai.Tool {
+	scopes := domain.SkillScopesFor(serverID > 0, database != "")
+	return []ai.Tool{
+		{
+			Name:        "read_skill",
+			Description: "Read the full text of one of your skills, by its name from the list. Read a skill before you answer whenever it applies to the question.",
+			Fields:      map[string]any{"name": ai.Text("The skill's name, exactly as listed.")},
+			Required:    []string{"name"},
+			Run: func(_ context.Context, input json.RawMessage) (string, error) {
+				var args struct {
+					Name string `json:"name"`
+				}
+				if err := json.Unmarshal(input, &args); err != nil {
+					return "", fmt.Errorf("The input was not valid: %v", err)
+				}
+				for _, k := range skills {
+					if k.Name == args.Name {
+						use.skillsRead = appendOnce(use.skillsRead, k.Name)
+						return domain.SkillText(k), nil
+					}
+				}
+				return "", fmt.Errorf("There is no skill named %q. Use a name from the list.", args.Name)
+			},
+		},
+		{
+			Name: "save_skill",
+			Description: "Save something you learned that will still be true next time, as a skill. " +
+				"Saving with the name and scope of an existing skill makes a new version of it: include what still holds.",
+			Fields: map[string]any{
+				"name":        ai.Text("Lowercase words joined by hyphens, at most 64 characters, such as month-end-load."),
+				"description": ai.Text("One sentence saying when this skill applies. This is what you will see before deciding to read it."),
+				"scope":       ai.OneOf("database: true of this database; server: true of this SQL Server instance; global: how the person works anywhere.", scopes),
+				"body":        ai.Text("What to know or do, in plain Markdown. Short and specific."),
+				"note":        ai.Text("Why you are saving or changing it, in a few words, for the history."),
+			},
+			Required: []string{"name", "description", "scope", "body", "note"},
+			Run: func(ctx context.Context, input json.RawMessage) (string, error) {
+				var d domain.SkillDraft
+				if err := json.Unmarshal(input, &d); err != nil {
+					return "", fmt.Errorf("The input was not valid: %v", err)
+				}
+				allowed := false
+				for _, s := range scopes {
+					allowed = allowed || s == string(d.Scope)
+				}
+				if !allowed {
+					return "", fmt.Errorf("You cannot save into scope %q for this question. Use one of: %s.", d.Scope, strings.Join(scopes, ", "))
+				}
+				k, err := reach.SaveAgentSkill(ctx, serverID, database, d)
+				if err != nil {
+					return "", fmt.Errorf("Not saved: %v", err)
+				}
+				use.skillsSaved = append(use.skillsSaved, k)
+				return fmt.Sprintf("Saved %s (%s), version %d.", k.Name, domain.SkillScopeWords(k.Scope), k.Version), nil
+			},
+		},
+	}
+}
+
+func appendOnce(list []string, v string) []string {
+	for _, x := range list {
+		if x == v {
+			return list
+		}
+	}
+	return append(list, v)
+}
+
+// SaveAgentSkill saves a skill the SQL agent wrote while answering a question about serverID and
+// database: marked as the agent's, placed by its scope, checked like any other skill. A skill of the
+// same name in that scope gets a new version.
+func (s *Service) SaveAgentSkill(ctx context.Context, serverID int64, database string, d domain.SkillDraft) (domain.Skill, error) {
+	k := domain.Skill{
+		Name: strings.TrimSpace(d.Name), Description: strings.Join(strings.Fields(d.Description), " "),
+		Body: strings.TrimSpace(d.Body), Scope: d.Scope, MadeBy: domain.SkillByAgent, Note: strings.TrimSpace(d.Note),
+	}
+	switch d.Scope {
+	case domain.SkillServer:
+		k.ServerID = serverID
+	case domain.SkillDatabase:
+		k.ServerID, k.Database = serverID, database
+	}
+	return s.saveSkill(ctx, k)
+}

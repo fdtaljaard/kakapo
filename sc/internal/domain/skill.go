@@ -271,3 +271,62 @@ func SkillsInScope(all []Skill, serverID int64, database string) []Skill {
 	})
 	return out
 }
+
+// SkillDraft is a skill as the SQL agent writes it: what it learned, where it holds and why it is
+// saved.
+type SkillDraft struct {
+	Name        string     `json:"name"`
+	Description string     `json:"description"`
+	Scope       SkillScope `json:"scope"`
+	Body        string     `json:"body"`
+	Note        string     `json:"note"`
+}
+
+// SkillScopesFor are the scopes an ask may save into: global always, the server when the question is
+// about one, the database when it is about one.
+func SkillScopesFor(onServer, onDatabase bool) []string {
+	scopes := []string{string(SkillGlobal)}
+	if onServer {
+		scopes = append(scopes, string(SkillServer))
+	}
+	if onDatabase {
+		scopes = append(scopes, string(SkillDatabase))
+	}
+	return scopes
+}
+
+// SkillScopeWords is a scope as the agent is told it. The server and the database are never named:
+// nothing that names a client leaves the machine.
+func SkillScopeWords(s SkillScope) string {
+	switch s {
+	case SkillServer:
+		return "this server"
+	case SkillDatabase:
+		return "this database"
+	}
+	return "global"
+}
+
+// SkillCatalogue is what the agent is told about one ask: what the question is about, and the skills
+// it may read, each with its scope and when it applies. The bodies stay out until the agent asks for
+// one, so the text stays small however many skills there are.
+func SkillCatalogue(skills []Skill, onServer, onDatabase bool) string {
+	var b strings.Builder
+	b.WriteString("The question is about ")
+	switch {
+	case onDatabase:
+		b.WriteString("one database on one SQL Server instance (\"this database\", \"this server\").")
+	case onServer:
+		b.WriteString("one SQL Server instance (\"this server\"), no particular database.")
+	default:
+		b.WriteString("no particular server: only global skills apply, and you may save only global skills.")
+	}
+	b.WriteString("\n\nSkills you can read:\n")
+	if len(skills) == 0 {
+		b.WriteString("(none yet)\n")
+	}
+	for _, k := range skills {
+		fmt.Fprintf(&b, "- %s (%s): %s\n", k.Name, SkillScopeWords(k.Scope), k.Description)
+	}
+	return b.String()
+}

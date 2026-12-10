@@ -20,7 +20,7 @@ kakapo.exe (Go module "sqlmonitor")
   internal/domain   the model and every judgement: facts in, findings, previews and texts out. No I/O
   internal/store    the DuckDB case file: schema, the one writer, queries
   internal/cred     Windows Credential Manager: SQL passwords and the AI key
-  internal/ai       the Anthropic client and the agent's loop
+  internal/ai       the Anthropic client, the agent's loop and the tool record; the only importer of the SDK
   web               React + TypeScript; web/dist is embedded into the exe by web/embed.go
 ```
 
@@ -35,7 +35,8 @@ facts into a card, findings or a page → `store` keeps what was read → JSON t
 2. **`domain` has no I/O.** No SQL connection, no file, no clock: the time comes in with the facts
    (`ServerNow`). So every judgement and every statement builder is tested with fixed facts, without a server.
 3. **`service` is the only entry point.** A route parses, calls one `Service` method, maps the error kind to a
-   status (`statusFor` in `api/api.go`) and writes JSON. The AI's tools call the same methods.
+   status (`statusFor` in `api/api.go`) and writes JSON. The AI is a second type in the same package
+   (`service.AI`, section 7); its tools call the same `Service` methods, through `AgentReach`.
 4. **Reads never change the server. Writes go only through a fix** (section 4).
 5. **One writer.** Every insert, update or delete in `store` takes the store's one mutex. Migrations are a
    list in `store/store.go`, applied in order, once each, additive only. The audit tables (`baseline`,
@@ -118,19 +119,36 @@ sample is one request that answers when the sample is done.
 
 ## 7. The AI
 
-As built (phase 5y): `ai.Client` wraps the Anthropic SDK; `ai.Client.Agent` runs the loop for one question;
-`service/ai.go` holds the key, the model, the skills and `AskAgent`, and logs every ask in `ai_call`. The agent
-has two tools, `read_skill` and `save_skill`, and no access to SQL Server.
+Phase 5y, as reshaped by step 3 of the review (2026-12-09):
+
+- **`internal/ai`** is the only package that imports Anthropic's SDK. `ai.Client` makes the calls;
+  `ai.Client.Agent` runs the loop for one question over a list of `ai.Tool` records and knows no tool by name.
+  The client calls Anthropic and nothing else: the address is never read from the environment or a setting,
+  and only tests point it at a stand-in (`ai.Endpoint`).
+- **`service.AI`** is the AI as its own type beside `Service`, built in `main` (`service.NewAI`). It holds the
+  key store and owns the key, the model, the test message and `AskAgent`, and logs every ask in `ai_call`. It
+  lives in package `service` because its errors are `service` errors and `service` already imports `ai`.
+- **`service.AgentReach`** is everything of kakapo the agent's tools can reach: today, reading skills and
+  saving a skill the agent wrote. `*Service` satisfies it, and `main` passes the service in. It is a narrow
+  interface `service` defines for itself where the AI meets it, as the review recommends (5.7); the only
+  other one is `Busy` (`service/runs.go`).
+- **Skills** are case-file data like any other and stay on `Service` (`service/ai.go`, lower half).
+
+The agent has two tools, `read_skill` and `save_skill`, and no access to SQL Server.
 
 Two rules hold whatever is built next:
 
 - **No tool applies a fix.** The AI may read, and may draft a change that goes through the preview of
-  section 4; only a person's Apply runs it.
+  section 4; only a person's Apply runs it. This is kept by what the tools can reach: `agentTools` is built
+  from `AgentReach`, which has no way to change a SQL Server, never from `Service`.
+  `service/ai_tools_test.go` lists what every tool and every method of `AgentReach` changes, and fails for a
+  new one until its line is written.
 - **A tool wraps something `service` already does.** The AI is a second face on the same code, not a second
-  design.
+  design. `ai.Tool` has nothing of Anthropic's in it, so another face (an MCP server) can offer the same
+  records.
 
-Step 3 of the review replaces the wiring described in section 8.5, gives the AI its own type instead of state
-on `Service`, takes the SDK import out of `service`, and adds the test that no tool applies a fix.
+What the agent sends is pinned whole in `service/testdata/agent_request.json` (`TestAgentRequestIsPinned`): no
+live call has proven it yet, so a change to the request is a deliberate update of that file.
 
 ## 8. How to add things
 
@@ -201,11 +219,24 @@ Adding a card today touches all of these:
    `lib/paths.ts`, a topic in `lib/nav-topics.ts` so the tree leads to it, and `api-<page>.mock.ts` added to
    `featureMocks`.
 
-### 8.5 An AI tool (as built; step 3 of the review replaces this with a tool table)
+### 8.5 An AI tool
 
-Today a tool is wired in three places in `ai/agent.go`: its schema in `agentTools`, its case in `runTool`, and
-whatever it needs from the service as a field or a function on `AskInput`, filled in by `Service.AskAgent`.
-Do not add a third tool this way: do step 3 first.
+A tool is one record in `agentTools` (`service/ai_tools.go`): name, description, input fields, `Run`.
+
+1. Write (or find) the `Service` method the tool wraps. It reads, or it writes to the case file, or it
+   drafts a change for the fix preview. It does not change a SQL Server.
+2. If the tool needs something `AgentReach` does not have, add that method to `AgentReach` and write what it
+   changes in `agentReachChanges` (`service/ai_tools_test.go`).
+3. Add the record to `agentTools`. Describe the fields with `ai.Text` and `ai.OneOf`, and list every field
+   in `Required`, as both tools do today: the tools are sent strict, with no field the record did not name.
+   `Run` returns the text the model reads; an error is told to the model and the
+   ask goes on. Note what the tool did in `agentUse` if the answer or the `ai_call` row should show it.
+4. Write what the tool changes in `agentToolChanges`, give it an input in `TestNoAgentToolAppliesAFix`, and
+   update the pinned request on purpose: `KAKAPO_UPDATE_GOLDEN=1 go test ./internal/service -run
+   TestAgentRequestIsPinned`, then read the diff of `testdata/agent_request.json`.
+5. Nothing that names a client leaves the machine: the model is told "this server" and "this database".
+
+The loop (`ai/agent.go`) is not touched.
 
 ## 9. Tests and checks
 
@@ -214,6 +245,7 @@ Do not add a third tool this way: do step 3 first.
 | Everything | `go build ./...`, `go vet ./...`, `go test ./...`; in `web`: `npx tsc -b`, `npx oxlint` |
 | Judgement and statements | `domain` unit tests with fixed facts |
 | Routes | `api` tests against a real store and no SQL Server (a server that cannot be reached answers 502) |
+| The AI | `ai` and `service` tests against a stand-in for Anthropic on this machine; none reaches Anthropic. The loop's limits in `ai/agent_test.go`, rule 3 in `service/ai_tools_test.go`, the request pinned in `service/ai_pinned_test.go` |
 | A real server | Live tests in `collect` and `service`, skipped unless `SQLMONITOR_TEST_HOST` (and usually `SQLMONITOR_TEST_DB`) is set; each phase's own switch (`SQLMONITOR_TEST_5W`, `SQLMONITOR_TEST_TOKEN`, ...) is named in its test |
 | Screens without a server | Mock mode (section 6) |
 | The frontend's one test | `node --experimental-strip-types --test scripts/handover.test.ts` in `web` |

@@ -15,8 +15,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/anthropics/anthropic-sdk-go/v2/option"
-
+	"sqlmonitor/internal/ai"
 	"sqlmonitor/internal/cred"
 	"sqlmonitor/internal/domain"
 	"sqlmonitor/internal/store"
@@ -89,7 +88,14 @@ func text(t string) string {
 	return `{"type":"text","text":` + string(b) + `}`
 }
 
-func newAIService(t *testing.T) (*Service, *store.Store, fakeKeys, *standIn, string) {
+// aiService is the service and the AI over one case file, as main builds them, so a test reads as it
+// did when the AI's functions were the service's.
+type aiService struct {
+	*Service
+	*AI
+}
+
+func newAIService(t *testing.T) (aiService, *store.Store, fakeKeys, *standIn, string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "test.duckdb")
 	st, err := store.Open(context.Background(), path)
@@ -102,8 +108,9 @@ func newAIService(t *testing.T) (*Service, *store.Store, fakeKeys, *standIn, str
 	t.Cleanup(srv.Close)
 	keys := fakeKeys{}
 	svc := New(st, fakeCreds{}, "test")
-	svc.SetAI(keys, option.WithBaseURL(srv.URL), option.WithMaxRetries(0))
-	return svc, st, keys, fake, path
+	assistant := NewAI(st, keys, svc)
+	assistant.at = ai.Endpoint{BaseURL: srv.URL, NoRetries: true} // the stand-in, never Anthropic
+	return aiService{svc, assistant}, st, keys, fake, path
 }
 
 func TestAIKeyIsCheckedStoredAndNeverShown(t *testing.T) {

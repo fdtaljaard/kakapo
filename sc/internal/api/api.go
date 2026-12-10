@@ -23,8 +23,9 @@ import (
 // so "which build am I looking at" is never a guess.
 var Version = "dev"
 
-// Handler builds the HTTP routes: /api/* for JSON, everything else is the single-page UI.
-func Handler(svc *service.Service, ui fs.FS) http.Handler {
+// Handler builds the HTTP routes: /api/* for JSON, everything else is the single-page UI. assistant is
+// the AI, its own part beside the service; a test that calls no AI route may pass nil.
+func Handler(svc *service.Service, assistant *service.AI, ui fs.FS) http.Handler {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
@@ -330,16 +331,16 @@ func Handler(svc *service.Service, ui fs.FS) http.Handler {
 	queriesRoutes(mux, svc)
 	blockingRoutes(mux, svc)
 	sampleRoutes(mux, svc)
-	progressRoutes(mux, svc)  // docs/phase4e-contract.md
-	tablesRoutes(mux, svc)    // docs/phase5a-contract.md
-	tuningRoutes(mux, svc)    // docs/phase5c-contract.md
-	helpersRoutes(mux, svc)   // docs/phase5e-contract.md
-	runRoutes(mux, svc)       // docs/phase4f-contract.md
-	loadRoutes(mux, svc)      // docs/phase5i-contract.md
-	decisionsRoutes(mux, svc) // docs/phase5m-contract.md
-	memoryRoutes(mux, svc)    // docs/phase5v-contract.md
-	changesRoutes(mux, svc)   // docs/phase5w-contract.md
-	aiRoutes(mux, svc)        // docs/phase5y-contract.md
+	progressRoutes(mux, svc)      // docs/phase4e-contract.md
+	tablesRoutes(mux, svc)        // docs/phase5a-contract.md
+	tuningRoutes(mux, svc)        // docs/phase5c-contract.md
+	helpersRoutes(mux, svc)       // docs/phase5e-contract.md
+	runRoutes(mux, svc)           // docs/phase4f-contract.md
+	loadRoutes(mux, svc)          // docs/phase5i-contract.md
+	decisionsRoutes(mux, svc)     // docs/phase5m-contract.md
+	memoryRoutes(mux, svc)        // docs/phase5v-contract.md
+	changesRoutes(mux, svc)       // docs/phase5w-contract.md
+	aiRoutes(mux, svc, assistant) // docs/phase5y-contract.md
 
 	// Any other /api/ path is an unknown route, not a page of the UI.
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {

@@ -1,0 +1,95 @@
+{
+  "fallbacks": "default",
+  "max_tokens": 16000,
+  "messages": [
+    {
+      "content": [
+        {
+          "text": "Is blocking at 18:30 on month end a problem?",
+          "type": "text"
+        }
+      ],
+      "role": "user"
+    }
+  ],
+  "model": "claude-opus-5-5",
+  "output_config": {
+    "effort": "medium"
+  },
+  "system": [
+    {
+      "text": "You are kakapo's SQL agent. kakapo is a portable desktop app that a consultant uses to understand and look after Microsoft SQL Server: it runs read-only checks, explains what it finds in plain words, and changes a server only through a fix the person previews and confirms.\n\nYou help that consultant. Answer in plain words, short and direct, the answer first.\n\nWhat you can and cannot do:\n- In this version you cannot see the server or the database. You know only what the person tells you and what your skills say. When an answer depends on what is on the server, say so and say what to look at; never invent a number, a setting or a name.\n- You never change a server. You only advise.\n\nYour skills:\n- A skill is something you or the person wrote down so it is known next time: how this site works, what a database is for, its busy hours, a decision the person made, how the person likes things done.\n- The skills you can use are listed below with when each applies. When one applies to the question, read it with read_skill before you answer, and follow it.\n- When you learn something in this conversation that will still be true next time, save it with save_skill: a new skill, or a new version of one you have (same name and scope) that keeps what still holds. Do not save what was asked once, what changes from day to day, or what kakapo's checks already know.\n- Pick the narrowest scope that fits: \"database\" for what is true of this database, \"server\" for this SQL Server instance, \"global\" for how the person works on any server.\n- A skill never holds a password, an API key, a connection string, or a person's contact details.\n- When you saved a skill, say so in one short sentence at the end of your answer.",
+      "type": "text"
+    },
+    {
+      "cache_control": {
+        "type": "ephemeral"
+      },
+      "text": "The question is about one database on one SQL Server instance (\"this database\", \"this server\").\n\nSkills you can read:\n- month-end-load (this database): When the sales database is slow at month end, and what is normal for it then.\n",
+      "type": "text"
+    }
+  ],
+  "tools": [
+    {
+      "description": "Read the full text of one of your skills, by its name from the list. Read a skill before you answer whenever it applies to the question.",
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "The skill's name, exactly as listed.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "read_skill",
+      "strict": true
+    },
+    {
+      "description": "Save something you learned that will still be true next time, as a skill. Saving with the name and scope of an existing skill makes a new version of it: include what still holds.",
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "body": {
+            "description": "What to know or do, in plain Markdown. Short and specific.",
+            "type": "string"
+          },
+          "description": {
+            "description": "One sentence saying when this skill applies. This is what you will see before deciding to read it.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Lowercase words joined by hyphens, at most 64 characters, such as month-end-load.",
+            "type": "string"
+          },
+          "note": {
+            "description": "Why you are saving or changing it, in a few words, for the history.",
+            "type": "string"
+          },
+          "scope": {
+            "description": "database: true of this database; server: true of this SQL Server instance; global: how the person works anywhere.",
+            "enum": [
+              "global",
+              "server",
+              "database"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "scope",
+          "body",
+          "note"
+        ],
+        "type": "object"
+      },
+      "name": "save_skill",
+      "strict": true
+    }
+  ]
+}

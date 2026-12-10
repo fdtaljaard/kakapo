@@ -14,8 +14,8 @@ import (
 
 // App is the whole of what the exe serves: the routes, the event stream, and the guard around both.
 // main serves this and nothing else, so nothing answers a request the guard has not let in.
-func App(svc *service.Service, ui fs.FS, p *Presence) http.Handler {
-	return LocalOnly(WithEvents(Handler(svc, ui), p))
+func App(svc *service.Service, assistant *service.AI, ui fs.FS, p *Presence) http.Handler {
+	return LocalOnly(WithEvents(Handler(svc, assistant, ui), p))
 }
 
 // LocalOnly is the guard on who may call kakapo (docs/architecture-review-2026-12-09.md, 5.1). Listening
