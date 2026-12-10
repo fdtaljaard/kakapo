@@ -8,9 +8,7 @@ import { FixDialog } from "@/components/fix-dialog"
 import { CopyFallback } from "@/components/statement-block"
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
-import { useBuildVersion } from "@/lib/build-version"
-import { formatWhen } from "@/lib/format"
-import { decisionHandoverText } from "@/lib/handover"
+import { decisionCopyText } from "@/lib/handover"
 import { databasePagePath } from "@/lib/paths"
 import { useCopy } from "@/lib/use-copy"
 import { cn } from "@/lib/utils"
@@ -35,15 +33,11 @@ export function DecisionsCard({
   decisions,
   serverId,
   database,
-  server,
-  checkedAt,
   onChanged,
 }: {
   decisions: Decision[]
   serverId: number
   database: string
-  server: string
-  checkedAt: string
   onChanged: () => void
 }) {
   if (decisions.length === 0) return null
@@ -57,8 +51,6 @@ export function DecisionsCard({
               decision={d}
               serverId={serverId}
               database={database}
-              server={server}
-              checkedAt={checkedAt}
               onChanged={onChanged}
             />
           </li>
@@ -74,15 +66,11 @@ function DecisionRow({
   decision,
   serverId,
   database,
-  server,
-  checkedAt,
   onChanged,
 }: {
   decision: Decision
   serverId: number
   database: string
-  server: string
-  checkedAt: string
   onChanged: () => void
 }) {
   const [open, setOpen] = useState(false)
@@ -91,13 +79,14 @@ function DecisionRow({
   // Records made here since the page was read, newest first: the row shows them at once.
   const [recorded, setRecorded] = useState<DecisionRecord[]>([])
   const copy = useCopy()
-  const version = useBuildVersion()
 
-  const history = [...recorded, ...decision.history]
+  // A record made here that the page has read since is in decision.history already: shown once.
+  const known = new Set(decision.history.map((r) => r.id))
+  const history = [...recorded.filter((r) => !known.has(r.id)), ...decision.history]
   const latest = history[0]
   const recordLine = latest?.line ?? decision.recordLine
   const reviewDue = latest ? !!latest.reviewDue : !!decision.reviewDue
-  const shown: Decision = { ...decision, history, recordLine, reviewDue }
+  const copyText = decisionCopyText(decision, recorded)
 
   const act = (a: DecisionAction) => (a.fixId ? setFixing({ fixId: a.fixId, title: a.label }) : undefined)
 
@@ -158,16 +147,12 @@ function DecisionRow({
           <Button variant="outline" size="sm" onClick={() => setRecording(true)}>
             Record a decision
           </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() =>
-              copy.copy(decisionHandoverText(shown, { server, database, asOf: formatWhen(checkedAt), version }))
-            }
-          >
-            {copy.status === "copied" ? <Check /> : <Copy />}
-            {copy.status === "copied" ? "Copied" : "Copy"}
-          </Button>
+          {copyText && (
+            <Button variant="outline" size="sm" onClick={() => copy.copy(copyText)}>
+              {copy.status === "copied" ? <Check /> : <Copy />}
+              {copy.status === "copied" ? "Copied" : "Copy"}
+            </Button>
+          )}
         </div>
         {copy.fallback && <CopyFallback text={copy.fallback} onClose={copy.dismiss} />}
 

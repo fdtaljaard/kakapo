@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -58,6 +59,23 @@ func aiRoutes(mux *http.ServeMux, svc *service.Service, assistant *service.AI) {
 			return
 		}
 		settings, err := assistant.SetAIModel(r.Context(), in.Model)
+		if err != nil {
+			writeError(w, statusFor(err), err)
+			return
+		}
+		writeJSON(w, http.StatusOK, settings)
+	})
+
+	// How far the AI may reach. A level that is not built yet is refused (409).
+	mux.HandleFunc("PUT /api/ai/access", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Access string `json:"access"`
+		}
+		if err := readJSON(w, r, &in); err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		settings, err := assistant.SetAIAccess(r.Context(), in.Access)
 		if err != nil {
 			writeError(w, statusFor(err), err)
 			return
@@ -136,23 +154,62 @@ func aiRoutes(mux *http.ServeMux, svc *service.Service, assistant *service.AI) {
 		w.WriteHeader(http.StatusNoContent)
 	})
 
+	// One question to the SQL agent: on its own, or the next one of a conversation kakapo keeps
+	// (service.AgentAsk says what the body holds).
 	mux.HandleFunc("POST /api/agent/ask", func(w http.ResponseWriter, r *http.Request) {
-		var in struct {
-			Question string `json:"question"`
-			Server   int64  `json:"server"`
-			Database string `json:"database"`
-		}
+		var in service.AgentAsk
 		if err := readJSON(w, r, &in); err != nil {
 			writeError(w, http.StatusBadRequest, err)
 			return
 		}
-		res, err := assistant.AskAgent(r.Context(), in.Question, in.Server, in.Database)
+		res, err := assistant.Ask(r.Context(), in, nil)
 		if err != nil {
 			// What the agent did before it failed (a skill saved) still matters to the screen.
 			writeJSON(w, statusFor(err), map[string]any{"error": err.Error(), "partial": res})
 			return
 		}
 		writeJSON(w, http.StatusOK, res)
+	})
+
+	// The same ask, answered as a stream of server-sent events so the page shows the answer while it
+	// is written. Each event is one "data:" line of JSON with a type: "text", "reset" and "step" as
+	// service.AgentEvent says, then one last event, "done" with the answer or "error" with the words
+	// and what was done before it failed. An ask refused before anything was written (no key, a page
+	// too long, a conversation kakapo no longer has) is answered as the route above answers it, with
+	// its status and no stream. Closing the request stops the ask.
+	mux.HandleFunc("POST /api/agent/ask/stream", func(w http.ResponseWriter, r *http.Request) {
+		var in service.AgentAsk
+		if err := readJSON(w, r, &in); err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		flusher, ok := w.(http.Flusher)
+		if !ok {
+			http.Error(w, "streaming not supported", http.StatusInternalServerError)
+			return
+		}
+		started := false
+		send := func(event any) {
+			if !started {
+				started = true
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.Header().Set("Cache-Control", "no-cache")
+				w.Header().Set("X-Accel-Buffering", "no")
+				w.WriteHeader(http.StatusOK)
+			}
+			body, _ := json.Marshal(event)
+			fmt.Fprintf(w, "data: %s\n\n", body)
+			flusher.Flush()
+		}
+		res, err := assistant.Ask(r.Context(), in, func(e service.AgentEvent) { send(e) })
+		switch {
+		case err == nil:
+			send(map[string]any{"type": "done", "answer": res})
+		case started:
+			send(map[string]any{"type": "error", "error": err.Error(), "answer": res})
+		default:
+			writeJSON(w, statusFor(err), map[string]any{"error": err.Error(), "partial": res})
+		}
 	})
 }
 

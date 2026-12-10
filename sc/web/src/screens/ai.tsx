@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react"
 import { Link } from "react-router-dom"
-import { KeyRound, Loader2, Sparkles, XCircle } from "lucide-react"
+import { KeyRound, Loader2, ShieldCheck, Sparkles, XCircle } from "lucide-react"
 
-import { aiApi, type AIReply, type AISettings } from "@/api-ai"
+import { aiApi, type AIAccess, type AIReply, type AISettings } from "@/api-ai"
 import { PageShell } from "@/components/page-shell"
 import { Alert, AlertDescription } from "@/components/ui/alert"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
@@ -19,7 +20,7 @@ export function AIScreen() {
   const [settings, setSettings] = useState<AISettings | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [key, setKey] = useState("")
-  const [busy, setBusy] = useState<"key" | "remove" | "model" | "test" | null>(null)
+  const [busy, setBusy] = useState<"key" | "remove" | "model" | "access" | "test" | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [reply, setReply] = useState<AIReply | null>(null)
   const [confirmRemove, setConfirmRemove] = useState(false)
@@ -62,6 +63,11 @@ export function AIScreen() {
 
   async function setModel(model: string) {
     const s = await run("model", () => aiApi.setModel(model))
+    if (s) setSettings(s)
+  }
+
+  async function setAccess(access: AIAccess) {
+    const s = await run("access", () => aiApi.setAccess(access))
     if (s) setSettings(s)
   }
 
@@ -204,6 +210,49 @@ export function AIScreen() {
             {settings.models.find((m) => m.id === settings.model)?.when}{" "}
             {settings.hasKey && "A new choice is checked with your key first (free)."}
           </p>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <ShieldCheck className="size-4" />
+            Access
+          </CardTitle>
+          <CardDescription>
+            How far the AI may reach. At every level it works through kakapo: it never connects to SQL Server
+            itself, and it never changes a server.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="grid gap-3">
+          {settings.accessLevels.map((level) => {
+            const inUse = level.id === settings.access
+            return (
+              <div key={level.id} className={`grid gap-1 rounded-md border p-3 ${inUse ? "border-primary" : ""}`}>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className={`text-sm font-medium ${level.built ? "" : "text-muted-foreground"}`}>{level.name}</span>
+                  {inUse && <Badge>In use</Badge>}
+                  {!level.built && <Badge variant="outline">Not built yet</Badge>}
+                  {level.built && !inUse && (
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      className="ml-auto"
+                      disabled={busy !== null}
+                      onClick={() => setAccess(level.id)}
+                    >
+                      {busy === "access" && <Loader2 className="animate-spin" />}
+                      Use this level
+                    </Button>
+                  )}
+                </div>
+                <p className="text-sm text-muted-foreground">{level.sees}</p>
+                <p className="text-xs text-muted-foreground">
+                  <span className="font-medium">Leaves this machine:</span> {level.leaves}
+                </p>
+              </div>
+            )
+          })}
         </CardContent>
       </Card>
 

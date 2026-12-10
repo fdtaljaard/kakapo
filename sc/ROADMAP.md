@@ -33,19 +33,95 @@ minimum; 4 to 7 can interleave with the first AI tools but are not skipped.
 | 3 | The AI's tools as a table and the AI as its own type, with a test that no tool applies a fix | Built 2026-12-09: `ai.Tool`, `service.AI`, `service.AgentReach`, the SDK only in `internal/ai`, loop tests. The request to Anthropic is unchanged (pinned for one ask in `testdata/agent_request.json`); the answer to the browser differs in one place: an ask refused before it starts now carries empty lists of skills, not null |
 | 4 | One card path, the card page as a frame, card reads stored only on change | Built 2026-12-10: `cardRegistry` in `service/cardreg.go` is the one path for the card page and the database page; `screens/card.tsx` is a frame with one kit per card in `web/src/cards`; `store.KeepCardRead` stores a read only when its fingerprint differs from the card's last one. Answers and screens are unchanged (compared before and after on a real server and in mock mode). On the test server five reads of each card stored 15 rows where 30 were stored before: Backups, Upkeep and Design once, Storage twice, Setup and Performance every time, because their findings carry live numbers. What should count as a change is open (section 3) |
 | 5 | Knowledge records and one finding builder, one card at a time | Built 2026-12-10: every check's record (`domain.Check`) carries its rule, its why and its sources, one `domain/knowledge_<card>.go` per card, with tests that every check has all three and that the catalogue keeps its order. The five card builders embed one `findingBuild` (`domain/finding.go`); an unknown check id stops at once. Every finding the tests build was compared before and after: the same, except four texts that now name a check by its title instead of its id (one of them, "see SRV06", named a check kakapo does not have: it now points at INS06, which the scan says is the same check). `Check.Text()` renders a record as text and is wired nowhere yet. The sources policy was decided the same day (section 3) |
-| 6 | Finding hand-over text built in Go | Built 2026-12-10: `domain.FindingHandover` writes a finding's Copy block and the service puts it on every finding it sends (`Finding.Handover`), after the read is stored; the browser copies it. The old browser text and the new Go text were run over 583 recorded findings in three places each: the same, given the same "As of" text. One wording change on purpose: "As of" now gives the date, the time and its clock ("2026-12-10 09:21 (UTC+2)") where it said "09:21" or "yesterday 16:40". "Copy all" is still joined in the browser from those blocks. Still worded in the browser: the decision row's block, the maintenance plan's, the blocking page's additions to its chain text, and the build line under the query, tuning and blocking texts; those still say "As of 09:21" |
+| 6 | Finding hand-over text built in Go | Built 2026-12-10: `domain.FindingHandover` writes a finding's Copy block and the service puts it on every finding it sends (`Finding.Handover`), after the read is stored; the browser copies it. The old browser text and the new Go text were run over 583 recorded findings in three places each: the same, given the same "As of" text. One wording change on purpose: "As of" now gives the date, the time and its clock ("2026-12-10 09:21 (UTC+2)") where it said "09:21" or "yesterday 16:40". "Copy all" is still joined in the browser from those blocks. Still worded in the browser: the decision row's block, the maintenance plan's, the blocking page's additions to its chain text, and the build line under the query, tuning and blocking texts; those still say "As of 09:21" (all moved to Go with the AI's page context, below) |
 | 7 | A safety net: checks on push, mocks for the AI, skills, load and memory clients, one `useAsync` hook | Built 2026-12-10: `check.ps1` runs every check and stops at the first that fails; `.github/workflows/check.yml` runs it on push and on a pull request (its first run on GitHub passed, 2026-12-10). `api-ai.mock.ts`, `api-load.mock.ts` and `api-memory.mock.ts`: the AI, Skills and both Memory screens and the load strip draw in mock mode. `hooks/use-async.ts` holds the loading, ready, failed state of the servers list and of eight screens and panels. Left as they are: the card, overview and load hooks and the What changed? list (they keep the last answer while reading), and the fix dialog. Still open: the presence stream has no mock; four `exhaustive-deps` lint switches remain (one in the fix dialog, two on the Indexes screen, one in the hook itself, where the caller names what it depends on); `DatabaseList` in `components/database-list.tsx` is drawn nowhere (only its `DatabaseLine` is used); four `CardDetail` fields are typed without `null`; `gofmt` is not checked |
 
 ### Then the AI, as tools
 
-From the same review, section 12. Each is a tool over something the service already does.
+From the same review, section 12, in the order the owner agreed on 2026-12-10 (the review had the panel
+last). Each tool is a tool over something the service already does.
 
-1. Knowledge: the record for a check or a fix (from step 5).
-2. Page context: the card, query, blocking tree or sample as text (steps 4 and 6).
-3. Case-file history: earlier reads, changes and decisions.
-4. A read-only query: one validated statement, bounded and logged.
-5. A proposed change: the AI drafts, a person's Apply runs it.
-6. The assistant as a panel on the page being read, with streaming.
+1. The access level: a setting that decides which tools the model is offered (the levels are below).
+   Built 2026-12-10: `ai.Access`, a level on every tool, `offeredTools`, the setting and its card on the AI
+   screen. It changes nothing the AI can do yet: both tools there are need the strict level, and the two
+   wider levels are shown as not built and are refused. One level for the install until the owner decides
+   between that and one for each server.
+2. Knowledge: the record for a check or a fix (from step 5). Built 2026-12-10 for checks: the agent is
+   given the list of kakapo's 91 checks with every ask and reads a record with `read_check`; the answer
+   says which records it read, and so does `ai_call` since item 3. Not built: a record for a fix (it has
+   only a title, a setting and a scope).
+3. Page context: the card, query, blocking tree or sample as text (steps 4 and 6). Built 2026-12-10, in
+   two parts. First, every Copy text is now written in Go: the decision row's, the maintenance plan's,
+   and the "As of" and build lines of the blocking, query and tuning texts joined the findings'. The old
+   browser wording and the new Go wording were run over the test server's database page and Upkeep card:
+   the same, given the same "As of" text. That covered one decision (no record, nothing to do first)
+   and a seven-piece plan on SQL Server Express, where no piece has a job; a record, do-first steps, job
+   rows and a plan note rest on hand-written cases in `domain/handover_test.go`. Three wording changes
+   on purpose: "As of" gives the date, the time and its clock everywhere; the decision's block names the
+   server as it names itself, as a finding's does, where it gave the name it was registered under; and
+   on the blocking page the chains seen while watching now come after the "As of" and build lines, where
+   they came before them. Left in the browser, as joins and not
+   wording: "Copy all", the decision row adding what the server wrote for a record made since the page
+   was read, and the blocking page adding the chains it saw while watching (they exist only in the page).
+   Second, an ask may carry one page as text (`ai.Page`): the screen hands back a text kakapo wrote, so
+   nothing is read for it and there is no tool. It is sent in the user's turn, marked as data; a page
+   over 60,000 characters is refused, not cut, and a page needs a title. On the test server the longest
+   page is the Performance card with every block joined, about 11,000 characters (the live test logs
+   each page's size and fails over the limit); a busy client server will be longer and is not measured. `ai_call` gained the access level, the checks read and
+   the page's title and size. Seen in Go tests only (the request is pinned with and without a page): no
+   screen sends a page yet, that is item 4, and no real call has been made. The strict level's words on
+   the AI screen changed with it: a page's text names the server, the database and what is on them, so
+   "the server's name does not leave" is now true only of an ask without a page. Not built: a record of
+   the page's text itself in the case file; a mock for Record a decision. The stronger rule than the
+   prompt against a page's text telling the agent to save a skill came with item 4: the tool is withheld.
+4. The assistant as a panel on the page being read, with streaming: a help icon that explains what is on
+   screen in plain words, and a conversation that is kept, so the user can go on from the explanation.
+   Built 2026-12-10. The help icon is in the top bar of every page and opens a panel beside the page;
+   opening it sends nothing. "Explain this page" or a typed question sends the page's text, which is one
+   kakapo wrote (each card, the database page, blocking, a query, the tuning report, Indexes, Memory and
+   Changes hand theirs over; the database page got a text of its own for this), and the panel names the
+   page above the box each time and lets the person take it off. The answer is written on screen as it
+   arrives, with what the agent is reading, and can be stopped. kakapo keeps the conversation, in memory
+   only, and the browser sends just the next question: a conversation is about one server and database,
+   ends at 40 questions or 200,000 tokens, and is gone when kakapo closes. Every call to Anthropic now
+   streams, and both pinned requests changed on purpose (they ask for a stream and carry a second cache
+   mark; the one with a page lost `save_skill`). Decided in code, for the owner to confirm: the agent
+   cannot save a skill from anywhere a page can reach (an ask with a page, and every conversation), so
+   only the Skills screen's own question box can; the panel says so. Seen: Go tests against a stand-in
+   that streams (the loop, a conversation's rules, the route's events, a failure part-way), the reader
+   of the stream in `npm test`, and the panel in mock mode at 1280 px and on a narrow window (explain, a
+   follow-up, stop, a failure, the page taken off, another database, no key). On a separate copy of the
+   built exe with its own empty data folder and no key: the help icon, the panel's "AI is off", and the
+   stream route refusing in kakapo's own words through the guard. The database page's new text was read
+   on the test server (about 4,000 characters) and its card counts reworded to the card's own. Not seen:
+   any real call to Anthropic, so the panel has never drawn a real answer, and a streamed answer through
+   a real browser (mock mode does not use the route; the route's events are seen in Go tests). Not built: answers drawn as anything but plain text; an Explain
+   button on one finding; a skill built from a conversation (the agent proposes, a person saves); a
+   conversation kept past kakapo's exit, or its id in `ai_call`.
+5. Case-file history: earlier reads, changes and decisions.
+6. A read-only query: one validated statement, bounded and logged.
+7. A proposed change: the AI drafts, a person's Apply runs it.
+
+The owner's requirement for the AI's access (2026-12-10), three levels, each a longer list of tools offered
+to the model. The AI never holds a connection: every level goes through the application layer.
+
+1. Strict read-only: only what kakapo already holds (items 2 to 5).
+2. Read-only: the AI may also read SQL Server through kakapo (item 6).
+3. Full access: the AI may also draft a change, which only a person's Apply runs (item 7), with guardrails
+   by severity still to design.
+
+Decided 2026-12-10 for level 2: the AI may write its own statement (validated, bounded, logged), and only
+metadata and statistics may leave the machine, never row data. So the read-only query reads SQL Server's
+own catalog, management views and Query Store, not the tables of the database. Query text and plans may
+go to the AI, although a literal in a query or a parameter in a plan can be a real value; statistics
+histograms, which are sampled column values, may not. The AI screen says so in plain words. Removing
+literals from query text before it leaves is a possible later tightening.
+
+Also wanted by the owner (2026-12-10), not designed: the same help at the level of a database or an
+instance ("which query costs most, and how do we fix it"); skills built out of a conversation; and a
+second arrangement of the navigation tree by SQL object (views, procedures, tables), where opening an
+object shows how it performs, what changed on it and what depends on it. The object view needs new reads
+(a list of objects, performance for each object, dependencies), built once for the page and the AI.
 
 ## 3. Open decisions
 
@@ -63,6 +139,7 @@ STO12, MNT02, CHG02).
 | May the agent replace a skill the user wrote? | Today the same name and scope adds a version marked as the agent's, and nothing flags it. | Allow it and show it, since versions are kept. Not decided. |
 | How far to take SOLID. The owner asked for compliance; the review (section 9) recommends against interfaces over `collect` and `store` and against splitting `Service`, because each adds parts without a second consumer (SCOPE rule 1), and for narrow interfaces only where the AI's tools meet the service. | It decides the shape of steps 3 to 5. SCOPE itself rules out only a DI framework, an ORM and a plugin system. | Follow the review. Not decided: the owner has not answered it. |
 | What counts as a changed card read? Since step 4 a read is stored when anything it stores differs, the evidence included. Setup and Performance findings carry live numbers (megabytes in use, a share of CPU, waits a day), so those two cards still store a row on every read. | It decides how fast the case file grows on the two busiest cards, and what "history" means for them. | Now due: step 5 is built, so a finding's judgement (severity, object, what to do) can be told apart from its measured numbers, and a read can count as changed only when the judgement does. Step 5 did not change the fingerprint. Not decided. |
+| Is the AI's access level set for each server or once for the install? | It decides where the setting is kept and shown. | For each server, strict by default. The owner will decide later (2026-12-10). |
 | Does the six-card grid stay on the database page now that the tree is there? | Open since phase 5x. | Not looked at yet. |
 | Are the mock fixtures' names neutral enough for a public repository (SCOPE rule 4)? | Only the owner can say; none was found in the toolkit. | Not decided. |
 

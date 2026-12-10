@@ -52,10 +52,10 @@ export function seenText(c: SeenChain): string {
   )} behind it, longest wait ${duration(c.longestWaitSec)}`
 }
 
-// Copy for the vendor: the server's chain text, the chains the watch saw, when it was read, the build.
-export function copyText(tree: BlockingTree, seen: SeenChain[], watched: boolean, asOf: string, version: string): string {
+// Copy for the vendor: the text kakapo wrote (the chain, when it was read, the build), then the chains the
+// watch saw. Those are this page's own: it polled, and kakapo keeps none of what a watch saw.
+export function copyText(tree: BlockingTree, seen: SeenChain[], watched: boolean): string {
   const parts = [tree.handover]
   if (watched && seen.length > 0) parts.push(["Seen while watching for 30 seconds", ...seen.map(seenText)].join("\n"))
-  parts.push([asOf && `As of ${asOf}`, version && `From kakapo build ${version}`].filter(Boolean).join("\n"))
   return parts.filter(Boolean).join("\n\n")
 }

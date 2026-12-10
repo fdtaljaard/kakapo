@@ -31,7 +31,9 @@ func TestAppIsGuarded(t *testing.T) {
 	// the AI is reached (it is nil here: reaching it would panic).
 	for _, c := range []struct{ method, path string }{
 		{http.MethodPost, "/api/agent/ask"},
+		{http.MethodPost, "/api/agent/ask/stream"},
 		{http.MethodPut, "/api/ai/key"},
+		{http.MethodPut, "/api/ai/access"},
 		{http.MethodGet, "/api/ai"},
 	} {
 		req := httptest.NewRequest(c.method, c.path, strings.NewReader(`{"question":"hi","key":"k"}`))

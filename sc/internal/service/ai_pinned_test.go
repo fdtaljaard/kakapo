@@ -8,16 +8,32 @@ import (
 	"reflect"
 	"testing"
 
+	"sqlmonitor/internal/ai"
 	"sqlmonitor/internal/domain"
 )
 
 // What the agent's first request to Anthropic carries is pinned here, whole: the system prompt, the
-// list of skills with its cache marker, both tools with their strict schemas and the scopes this ask
-// may save into, the model, the effort and the fallback. No live call has proven the request yet, so
+// list of kakapo's checks and of the skills with its cache marker, every tool with its strict schema
+// and the scopes this ask may save into, the model, the effort and the fallback. No live call has proven the request yet, so
 // the stand-in is the only witness: a change to how tools are wired must leave this file's golden
 // copy as it is, and a change that means to alter the request updates it on purpose
 // (KAKAPO_UPDATE_GOLDEN=1).
 func TestAgentRequestIsPinned(t *testing.T) {
+	pinnedRequest(t, "agent_request.json", ai.Page{})
+}
+
+// The same ask sent with a page: the request differs from the one above only in the user's turn, which
+// carries the page between its marks before the question. Nothing of the page is in the system blocks,
+// and the tools are the same.
+func TestAgentRequestWithAPageIsPinned(t *testing.T) {
+	pinnedRequest(t, "agent_request_page.json", ai.Page{
+		Title: "Blocking",
+		Text:  "Blocking chain on SQL01 (database Sales)\n\nSession 64 has blocked 2 sessions for 6 minutes.\n\nAs of 2026-12-10 09:21 (UTC+2)",
+	})
+}
+
+func pinnedRequest(t *testing.T, name string, page ai.Page) {
+	t.Helper()
 	ctx := context.Background()
 	svc, st, _, fake, _ := newAIService(t)
 	srv, err := st.InsertServer(ctx, domain.ServerInput{Name: "A", Host: "a.invalid", Auth: domain.AuthWindows}, domain.ConnectionInfo{})
@@ -31,7 +47,7 @@ func TestAgentRequestIsPinned(t *testing.T) {
 		t.Fatal(err)
 	}
 	fake.replies = []string{message("end_turn", text("Yes."))}
-	if _, err := svc.AskAgent(ctx, "Is blocking at 18:30 on month end a problem?", srv.ID, "Sales"); err != nil {
+	if _, err := svc.AskAgent(ctx, "Is blocking at 18:30 on month end a problem?", srv.ID, "Sales", page); err != nil {
 		t.Fatal(err)
 	}
 
@@ -39,7 +55,7 @@ func TestAgentRequestIsPinned(t *testing.T) {
 	if err := json.Unmarshal([]byte(fake.bodies[0]), &got); err != nil {
 		t.Fatal(err)
 	}
-	golden := filepath.Join("testdata", "agent_request.json")
+	golden := filepath.Join("testdata", name)
 	if os.Getenv("KAKAPO_UPDATE_GOLDEN") == "1" {
 		b, _ := json.MarshalIndent(got, "", "  ")
 		if err := os.MkdirAll("testdata", 0o755); err != nil {

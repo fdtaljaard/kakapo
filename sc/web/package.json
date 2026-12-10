@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
-    "test": "node --experimental-strip-types --no-warnings --test scripts/handover.test.ts",
+    "test": "node --experimental-strip-types --no-warnings --test scripts/handover.test.ts scripts/ask-stream.test.ts",
     "preview": "vite preview"
   },
   "dependencies": {

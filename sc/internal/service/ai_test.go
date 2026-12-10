@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"sqlmonitor/internal/ai"
+	"sqlmonitor/internal/ai/aitest"
 	"sqlmonitor/internal/cred"
 	"sqlmonitor/internal/domain"
 	"sqlmonitor/internal/store"
@@ -66,7 +67,8 @@ func (s *standIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			io.WriteString(w, `{"type":"error","error":{"type":"api_error","message":"no reply scripted"}}`)
 			return
 		}
-		io.WriteString(w, s.replies[0])
+		// kakapo asks for every reply as a stream.
+		aitest.Stream(w, s.replies[0])
 		s.replies = s.replies[1:]
 	default:
 		w.WriteHeader(http.StatusNotFound)
@@ -108,8 +110,7 @@ func newAIService(t *testing.T) (aiService, *store.Store, fakeKeys, *standIn, st
 	t.Cleanup(srv.Close)
 	keys := fakeKeys{}
 	svc := New(st, fakeCreds{}, "test")
-	assistant := NewAI(st, keys, svc)
-	assistant.at = ai.Endpoint{BaseURL: srv.URL, NoRetries: true} // the stand-in, never Anthropic
+	assistant := NewAI(st, keys, svc, ai.Endpoint{BaseURL: srv.URL, NoRetries: true}) // the stand-in, never Anthropic
 	return aiService{svc, assistant}, st, keys, fake, path
 }
 
@@ -165,6 +166,50 @@ func TestAIKeyIsCheckedStoredAndNeverShown(t *testing.T) {
 		}
 		if bytes.Contains(raw, []byte("0123456789-a1B2")) {
 			t.Errorf("%s holds the key", filepath.Base(f))
+		}
+	}
+}
+
+// The access level: strict unless a built level is chosen; a level that is not built is refused and
+// changes nothing; a saved value that is not a built level reads as strict.
+func TestAIAccessLevel(t *testing.T) {
+	ctx := context.Background()
+	svc, st, _, _, _ := newAIService(t)
+
+	s, err := svc.AISettings(ctx)
+	if err != nil || s.Access != ai.AccessStrict || len(s.AccessLevels) != 3 {
+		t.Fatalf("before anything is set: %+v, %v", s, err)
+	}
+	var se *Error
+	for _, c := range []struct {
+		level string
+		kind  Kind
+	}{
+		{"read", KindConflict},
+		{"full", KindConflict},
+		{"everything", KindInvalid},
+		{"", KindInvalid},
+	} {
+		if _, err := svc.SetAIAccess(ctx, c.level); !errors.As(err, &se) || se.Kind != c.kind {
+			t.Errorf("setting %q: want kind %v, got %v", c.level, c.kind, err)
+		}
+		if v, _ := st.Setting(ctx, settingAIAccess); v != "" {
+			t.Errorf("a refused level %q was saved as %q", c.level, v)
+		}
+	}
+	if _, err := svc.SetAIAccess(ctx, "read"); err == nil || !strings.Contains(err.Error(), "Read-only is not built yet") {
+		t.Errorf("the refusal should name the level in plain words: %v", err)
+	}
+	if s, err := svc.SetAIAccess(ctx, "strict"); err != nil || s.Access != ai.AccessStrict {
+		t.Errorf("setting strict: %+v, %v", s, err)
+	}
+	// A value that got into the file another way never widens what the AI is offered.
+	for _, stored := range []string{"full", "read", "everything"} {
+		if err := st.SetSetting(ctx, settingAIAccess, stored); err != nil {
+			t.Fatal(err)
+		}
+		if level, err := svc.access(ctx, 1); err != nil || level != ai.AccessStrict {
+			t.Errorf("stored %q reads as %q, %v: want strict", stored, level, err)
 		}
 	}
 }
@@ -301,7 +346,7 @@ func TestAgentReadsAndSavesSkills(t *testing.T) {
 			  "body":"Full backups run at 02:00; never start one during the invoicing batch.","note":"the user said so"}`)),
 		message("end_turn", text("Blocking at 18:30 on the last working day is expected. I saved backup-window.")),
 	}
-	res, err := svc.AskAgent(ctx, "Blocking at 18:30 on month end: a problem? Also, backups run at 02:00.", srv.ID, "Sales")
+	res, err := svc.AskAgent(ctx, "Blocking at 18:30 on month end: a problem? Also, backups run at 02:00.", srv.ID, "Sales", ai.Page{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -358,7 +403,7 @@ func TestAgentScopeAndFailures(t *testing.T) {
 		message("tool_use", toolUse("tu_1", "save_skill", `{"name":"x","description":"y","scope":"database","body":"z","note":"n"}`)),
 		message("end_turn", text("Understood.")),
 	}
-	res, err := svc.AskAgent(ctx, "Remember this.", 0, "")
+	res, err := svc.AskAgent(ctx, "Remember this.", 0, "", ai.Page{})
 	if err != nil || len(res.SkillsSaved) != 0 {
 		t.Fatalf("%+v, %v", res, err)
 	}
@@ -374,7 +419,7 @@ func TestAgentScopeAndFailures(t *testing.T) {
 	for i := 0; i < 10; i++ {
 		fake.replies = append(fake.replies, message("tool_use", toolUse(fmt.Sprintf("tu_%d", i), "read_skill", `{"name":"none"}`)))
 	}
-	if _, err := svc.AskAgent(ctx, "Loop.", 0, ""); err == nil || !strings.Contains(err.Error(), "rounds") {
+	if _, err := svc.AskAgent(ctx, "Loop.", 0, "", ai.Page{}); err == nil || !strings.Contains(err.Error(), "rounds") {
 		t.Errorf("loop: got %v", err)
 	}
 	calls := aiCalls(t, st)

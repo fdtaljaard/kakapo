@@ -68,7 +68,7 @@ export interface CardPartProps {
   detail: CardDetail
   // The database page's read; null while it is being read, also again after a fix was applied.
   overview: Overview | null
-  // Where the card's findings were read, for Copy.
+  // Where the page is, for the two words a finding card shows itself.
   handover: HandoverContext
   // Opens the fix dialog on its preview.
   fix: (ask: FixAsk) => void

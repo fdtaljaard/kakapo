@@ -241,6 +241,13 @@ var migrations = []string{
 	// read of that card is stored once more.
 	`ALTER TABLE card_read ADD COLUMN IF NOT EXISTS fingerprint VARCHAR;
 	 ALTER TABLE card_read ADD COLUMN IF NOT EXISTS seen_at TIMESTAMP;`,
+	// 17: what an ask to the AI was allowed and given (ROADMAP, the AI, items 1 to 3): the access level
+	// it ran at, the checks whose records it read (one to a line), and the page it was asked about, by
+	// its title and the size of its text. The text itself is not kept: it is a page kakapo can show again.
+	`ALTER TABLE ai_call ADD COLUMN IF NOT EXISTS access VARCHAR;
+	 ALTER TABLE ai_call ADD COLUMN IF NOT EXISTS checks_read VARCHAR;
+	 ALTER TABLE ai_call ADD COLUMN IF NOT EXISTS page_title VARCHAR;
+	 ALTER TABLE ai_call ADD COLUMN IF NOT EXISTS page_chars INTEGER;`,
 }
 
 // InstallID returns the id of this data file, made once on first use. Stored passwords are

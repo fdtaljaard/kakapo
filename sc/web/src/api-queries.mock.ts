@@ -520,6 +520,8 @@ function handover(d: QueryDetail): string {
     }
   }
   lines.push("", "Query text", d.text)
+  // kakapo ends its text with the build.
+  lines.push("", "From kakapo build mock")
   return lines.join("\n")
 }
 

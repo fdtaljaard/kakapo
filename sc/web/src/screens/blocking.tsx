@@ -15,10 +15,10 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useServers } from "@/hooks/use-servers"
-import { useBuildVersion } from "@/lib/build-version"
 import { formatWhen } from "@/lib/format"
 import { databasePagePath, instancePath } from "@/lib/paths"
 import { useCopy } from "@/lib/use-copy"
+import { usePageText } from "@/lib/assistant"
 
 // "/instances/:id/databases/:db/blocking" (docs/phase4c-contract.md, part 2): who blocks whom on the
 // whole instance right now. The sentences first, then the chains (each session under the one it waits
@@ -39,8 +39,8 @@ function BlockingPage({ serverId, database }: { serverId: number; database: stri
   const { load } = useServers()
   const w = useBlockingWatch(serverId, database)
   const [fixing, setFixing] = useState<Fixing | null>(null)
-  const version = useBuildVersion()
   const { status, fallback, copy, dismiss } = useCopy()
+  usePageText("Blocking", w.tree ? copyText(w.tree, w.seen, w.watched) : null)
 
   const server = load.kind === "ready" ? load.value.find((s) => s.id === serverId) : undefined
   if (load.kind === "ready" && !server) return <NotFound what="This instance is not registered (any more)." />
@@ -84,10 +84,7 @@ function BlockingPage({ serverId, database }: { serverId: number; database: stri
                 Refresh
               </Button>
               {tree && (
-                <Button
-                  variant="outline"
-                  onClick={() => copy(copyText(tree, w.seen, w.watched, formatWhen(tree.capturedAt), version))}
-                >
+                <Button variant="outline" onClick={() => copy(copyText(tree, w.seen, w.watched))}>
                   {status === "copied" ? <Check /> : <Copy />}
                   {status === "copied" ? "Copied" : "Copy for the vendor"}
                 </Button>

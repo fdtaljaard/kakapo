@@ -71,5 +71,7 @@ func (s *Service) QueryDetail(ctx context.Context, serverID int64, dbName, hash 
 	if f.Changes, err = s.store.ListChangesSince(ctx, serverID, d.Name, f.ServerNow.Add(-8*24*time.Hour)); err != nil {
 		return domain.QueryDetail{}, err
 	}
-	return domain.BuildQueryDetail(f, d.CanFix()), nil
+	detail := domain.BuildQueryDetail(f, d.CanFix())
+	detail.Handover = domain.WithBuildLine(detail.Handover, s.version)
+	return detail, nil
 }

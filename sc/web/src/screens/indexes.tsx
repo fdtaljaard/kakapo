@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useAsync } from "@/hooks/use-async"
+import { usePageText } from "@/lib/assistant"
 import { useServers } from "@/hooks/use-servers"
 import { formatWhen } from "@/lib/format"
 import { databasePagePath, instancePath, queryPath } from "@/lib/paths"
@@ -51,6 +52,7 @@ type Fixing = { fixId: string; title: string; options: Record<string, string> }
 function IndexesPage({ serverId, database }: { serverId: number; database: string }) {
   const { load: servers } = useServers()
   const { load, reload } = useAsync(() => indexesApi.candidates(serverId, database), [serverId, database])
+  usePageText("Indexes", load.kind === "ready" ? load.value.handover : null)
   const [measures, setMeasures] = useState<Record<string, Measure>>({})
   // What the user ticked or unticked by hand; the rest follows the pre-tick rule.
   const [override, setOverride] = useState<Record<string, boolean>>({})

@@ -72,7 +72,9 @@ func (s *Service) TuningReport(ctx context.Context, serverID int64, dbName strin
 	if changeID > 0 && !hasChange(changes, changeID) {
 		return domain.TuningReport{}, newError(KindNotFound, "change %d is not in the last %d days of %s", changeID, days, d.Name)
 	}
-	return domain.BuildTuningReport(f, changes, domain.TuningOptions{ChangeID: changeID, Business: business, CanChange: d.CanFix()}), nil
+	report := domain.BuildTuningReport(f, changes, domain.TuningOptions{ChangeID: changeID, Business: business, CanChange: d.CanFix()})
+	report.Handover = domain.WithBuildLine(report.Handover, s.version)
+	return report, nil
 }
 
 // changesSince are the changes at or after since (UTC).

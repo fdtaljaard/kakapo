@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { loadDayChoices, type LoadDays } from "@/api-load"
 import { useLoad } from "@/hooks/use-load"
+import { usePageText } from "@/lib/assistant"
 import { useScrollToHash } from "@/hooks/use-scroll-to-hash"
 import { useSharedOverview, type SharedOverview } from "@/hooks/use-shared-overview"
 import { useServers } from "@/hooks/use-servers"
@@ -37,6 +38,7 @@ export function DatabaseScreen() {
 function DatabasePage({ serverId, database, shared }: { serverId: number; database: string; shared: SharedOverview }) {
   const { load } = useServers()
   const { overview, cards, loading, error, refresh } = shared
+  usePageText("Database overview", overview?.handover)
   const [search, setSearch] = useSearchParams()
   const dayParam = Number(search.get("days") ?? 7)
   const days: LoadDays = loadDayChoices.find((d) => d === dayParam) ?? 7
@@ -119,8 +121,6 @@ function DatabasePage({ serverId, database, shared }: { serverId: number; databa
             decisions={overview.decisions ?? []}
             serverId={serverId}
             database={database}
-            server={server?.name ?? overview.instance.name}
-            checkedAt={overview.checkedAt}
             onChanged={refresh}
           />
           </div>

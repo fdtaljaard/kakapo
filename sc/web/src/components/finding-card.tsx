@@ -134,7 +134,7 @@ function ServerMachineLabel({ ctx }: { ctx: HandoverContext }) {
   )
 }
 
-const noContext: HandoverContext = { server: "", database: "", asOf: "", version: "" }
+const noContext: HandoverContext = { server: "", database: "" }
 
 // The evidence as raw numbers; a query finding (QRY01) ends with "Query: " and the statement text,
 // which is what a consultant pastes into SSMS, so that part gets a monospace block with its own Copy.

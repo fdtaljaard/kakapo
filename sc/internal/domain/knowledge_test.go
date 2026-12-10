@@ -206,3 +206,41 @@ func TestRowVersioningSourcesAreTheRecords(t *testing.T) {
 		t.Errorf("sources %q", got)
 	}
 }
+
+// The list an AI picks a check from holds every check of the catalogue once, by id and title, and each
+// card's title once. What it is handed for an id is the record's own text, with the fixes kakapo offers.
+func TestCheckListAndKnowledge(t *testing.T) {
+	list := CheckList()
+	for _, c := range Checks {
+		line := "- " + c.ID + ": " + c.Title + "\n"
+		if n := strings.Count(list, line); n != 1 {
+			t.Errorf("the list holds %q %d times, want once", strings.TrimSpace(line), n)
+		}
+	}
+	if got, want := strings.Count(list, "\n- "), len(Checks); got != want {
+		t.Errorf("the list has %d lines for %d checks", got, want)
+	}
+	for _, title := range []string{"Backups and data safety:", "Setup and configuration:", "Decisions:"} {
+		if strings.Count(list, title+"\n") != 1 {
+			t.Errorf("the list does not name the card %q once", title)
+		}
+	}
+
+	c, record, ok := CheckKnowledge(" ins02 ")
+	if !ok || c.ID != "INS02" || !strings.HasPrefix(record, c.Text()) {
+		t.Fatalf("INS02 in any case: %v %q", ok, record)
+	}
+	if !strings.Contains(record, "Fixes kakapo offers from a finding of this check (a person previews and applies them):\n- Max server memory (max server memory (MB), server)\n") {
+		t.Errorf("the record does not list its fix: %s", record)
+	}
+	if got := CheckName(c); got != "Max server memory is configured (Setup and configuration)" {
+		t.Errorf("CheckName: %q", got)
+	}
+	// A check with no fix has no fixes line; an id that is not a check has no record.
+	if _, record, _ := CheckKnowledge("BAK05"); strings.Contains(record, "Fixes kakapo offers") {
+		t.Errorf("BAK05 lists a fix: %s", record)
+	}
+	if _, _, ok := CheckKnowledge("XYZ99"); ok {
+		t.Error("XYZ99 is not a check")
+	}
+}

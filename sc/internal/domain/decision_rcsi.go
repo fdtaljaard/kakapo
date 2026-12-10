@@ -111,6 +111,9 @@ type DecisionRecord struct {
 	// both are filled for the page (DescribeRecords), not stored.
 	Line      string `json:"line,omitempty"`
 	ReviewDue bool   `json:"reviewDue,omitempty"`
+	// Handover is what the row's Copy adds for a record made after the page was read (RecordHandover):
+	// only the answer to Record a decision carries it.
+	Handover string `json:"handover,omitempty"`
 }
 
 // DescribeRecords fills each record's line and whether its review is due on the day of now.
@@ -224,6 +227,10 @@ type Decision struct {
 
 	// Evidence is the line the rcsi preview starts with (BuildRCSIFix).
 	Evidence string `json:"-"`
+
+	// Handover is the row as one plain-text block: what its Copy copies (DecisionHandover). The service
+	// writes it on the database page's answer as it leaves.
+	Handover string `json:"handover,omitempty"`
 }
 
 // RowVersioningInputs is what the row versioning decision is built from: the read of section 5, the last

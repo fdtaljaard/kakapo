@@ -107,6 +107,12 @@ func (s *Service) Overview(ctx context.Context, serverID int64, dbName string) (
 	if err := s.store.UpdateServerTested(ctx, serverID, info.ProductVersion, info.Edition, checkedAt); err != nil {
 		return domain.Overview{}, err
 	}
+	// The decisions' Copy texts, written as the answer leaves (domain/handover.go), with the names the
+	// header was read with.
+	place := domain.HandoverPlace{Server: srv.Host, Database: d.Name, Machine: info.MachineName, Version: s.version, Zone: time.Local}
+	if info.ServerName != "" {
+		place.Server = info.ServerName
+	}
 	return domain.Overview{
 		Instance:        info,
 		Database:        *d,
@@ -117,7 +123,7 @@ func (s *Service) Overview(ctx context.Context, serverID int64, dbName string) (
 		Decisions:       []domain.Decision{decision},
 		MaintenancePlan: planStatus,
 		CheckedAt:       checkedAt,
-	}, nil
+	}.WithHandover(place), nil
 }
 
 // overviewRowVersioning builds the row versioning decision of the database page from the row versioning

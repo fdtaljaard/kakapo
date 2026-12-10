@@ -5,6 +5,7 @@ import { Database, Loader2, RotateCw } from "lucide-react"
 import { memoryApi, type MemoryClerks, type MemoryDBs, type MemoryGlance, type MemoryPage, type MemoryView } from "@/api-memory"
 import { CopyButton, ReadingLine, SnapshotList, Verdict } from "@/components/memory-parts"
 import { useAsync } from "@/hooks/use-async"
+import { usePageText } from "@/lib/assistant"
 import { useSlowRead } from "@/hooks/use-slow-read"
 import { diffText, gbText, readWhen } from "@/lib/memory-format"
 import { PageCrumbs } from "@/components/page-crumbs"
@@ -39,6 +40,7 @@ function MemoryPageView({ serverId }: { serverId: number }) {
   const [search] = useSearchParams()
   const [snapshot, setSnapshot] = useState(() => Number(search.get("snapshot")) || undefined)
   const { load, reload, set } = useAsync(() => memoryApi.page(serverId, snapshot), [serverId, snapshot])
+  usePageText("Memory", load.kind === "ready" ? load.value.view?.handover : null)
   // Opens one snapshot, or with no id the page as it is now; reads again even when it is the one shown.
   const open = (snapshotId?: number) => {
     setSnapshot(snapshotId)

@@ -74,7 +74,9 @@ func (s *Service) RecordDecision(ctx context.Context, serverID int64, dbName str
 	if err != nil {
 		return domain.DecisionRecord{}, err
 	}
-	return domain.DescribeRecords([]domain.DecisionRecord{r}, now)[0], nil
+	r = domain.DescribeRecords([]domain.DecisionRecord{r}, now)[0]
+	r.Handover = domain.RecordHandover(r)
+	return r, nil
 }
 
 // knownServer says KindNotFound for an unregistered server or an empty database name.

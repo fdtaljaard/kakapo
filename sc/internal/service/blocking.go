@@ -45,5 +45,5 @@ func (s *Service) Blocking(ctx context.Context, serverID int64, dbName string) (
 	if h, err := s.store.LastBlockingHistory(ctx, serverID, d.Name); err == nil {
 		t.AddHistoryHint(h)
 	}
-	return t, nil
+	return t.WithHandover(domain.HandoverPlace{Version: s.version, Zone: time.Local}), nil
 }

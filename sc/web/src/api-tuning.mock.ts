@@ -527,6 +527,9 @@ function buildReport(serverId: number, database: string, params: URLSearchParams
     "",
     "What is expensive (CPU per run before -> now; runs before -> now; verdict)",
     ...qs.map((q) => `- ${q.name} (${q.queryHash}): ${q.cpuBeforeMs ?? "-"} ms -> ${q.cpuNowMs ?? "-"} ms; ${q.runsBefore} -> ${q.runsNow} runs; ${q.verdict}`),
+    // kakapo ends its text with the build.
+    "",
+    "From kakapo build mock",
   ].join("\n")
   return report
 }

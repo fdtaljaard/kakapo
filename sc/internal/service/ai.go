@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"time"
+	"unicode/utf8"
 
 	"sqlmonitor/internal/ai"
 	"sqlmonitor/internal/cred"
@@ -23,6 +25,7 @@ import (
 const (
 	settingAIModel   = "ai.anthropic.model"
 	settingAIKeyHint = "ai.anthropic.key_hint"
+	settingAIAccess  = "ai.access"
 
 	aiCheckTimeout = 30 * time.Second
 	aiAskTimeout   = 5 * time.Minute
@@ -33,14 +36,19 @@ type AI struct {
 	store *store.Store
 	keys  cred.KeyStore
 	reach AgentReach
-	// at is where the client calls: Anthropic, always. Only the tests set it, to a stand-in server.
+	// at is where the client calls: Anthropic, always (NewAI). It is never read from the environment,
+	// a setting or a request.
 	at ai.Endpoint
+	// kept are the conversations in memory, by id (conversation.go), under mu.
+	mu   sync.Mutex
+	kept map[string]*conversation
 }
 
 // NewAI builds the AI on the case file st, with its key in keys (main passes Credential Manager) and
-// reach as everything of kakapo its tools can get to (main passes the Service).
-func NewAI(st *store.Store, keys cred.KeyStore, reach AgentReach) *AI {
-	return &AI{store: st, keys: keys, reach: reach}
+// reach as everything of kakapo its tools can get to (main passes the Service). at is where it calls:
+// main passes the zero Endpoint, which is Anthropic, and only a test passes a stand-in server.
+func NewAI(st *store.Store, keys cred.KeyStore, reach AgentReach, at ai.Endpoint) *AI {
+	return &AI{store: st, keys: keys, reach: reach, at: at, kept: map[string]*conversation{}}
 }
 
 // AISettings is what the AI screen shows. It never carries the key.
@@ -51,6 +59,9 @@ type AISettings struct {
 	Model     string     `json:"model"`
 	ModelName string     `json:"modelName"`
 	Models    []ai.Model `json:"models"`
+	// Access is how far the AI may reach, and AccessLevels are the levels there are (ai/access.go).
+	Access       ai.Access        `json:"access"`
+	AccessLevels []ai.AccessLevel `json:"accessLevels"`
 }
 
 var errNoAIKey = newError(KindConflict, "No Anthropic API key is saved. Add one on the AI screen.")
@@ -61,7 +72,12 @@ func (a *AI) AISettings(ctx context.Context) (AISettings, error) {
 	if err != nil {
 		return AISettings{}, err
 	}
-	out := AISettings{Provider: ai.Provider, Model: model, ModelName: ai.ModelName(model), Models: ai.Models}
+	level, err := a.access(ctx, 0)
+	if err != nil {
+		return AISettings{}, err
+	}
+	out := AISettings{Provider: ai.Provider, Model: model, ModelName: ai.ModelName(model), Models: ai.Models,
+		Access: level, AccessLevels: ai.AccessLevels}
 	if _, err := a.aiKey(); err == nil {
 		out.HasKey = true
 		if out.KeyHint, err = a.store.Setting(ctx, settingAIKeyHint); err != nil {
@@ -80,6 +96,38 @@ func (a *AI) aiModel(ctx context.Context) (string, error) {
 		model = ai.DefaultModel
 	}
 	return model, nil
+}
+
+// access is how far the AI may reach when it is asked about serverID (0 for no server). Today there is
+// one level for the whole install and serverID is not looked at: it is taken so that a level for each
+// server later changes where the value is kept and nothing else. Nothing saved, or a saved value that
+// is not a level kakapo has built, is the strict level; a level that could not be read fails the ask.
+func (a *AI) access(ctx context.Context, serverID int64) (ai.Access, error) {
+	_ = serverID
+	v, err := a.store.Setting(ctx, settingAIAccess)
+	if err != nil {
+		return "", err
+	}
+	if level := ai.Access(v); level.Built() {
+		return level, nil
+	}
+	return ai.AccessStrict, nil
+}
+
+// SetAIAccess sets how far the AI may reach. A level kakapo has not built is refused, so that an
+// install never holds a level whose tools arrive later without anyone choosing them.
+func (a *AI) SetAIAccess(ctx context.Context, level string) (AISettings, error) {
+	want := ai.Access(strings.TrimSpace(level))
+	if !want.Known() {
+		return AISettings{}, newError(KindInvalid, "unknown access level %q", level)
+	}
+	if !want.Built() {
+		return AISettings{}, newError(KindConflict, "%s is not built yet: the AI has nothing to do at that level. It stays at %s.", want.Name(), ai.AccessStrict.Name())
+	}
+	if err := a.store.SetSetting(ctx, settingAIAccess, string(want)); err != nil {
+		return AISettings{}, err
+	}
+	return a.AISettings(ctx)
 }
 
 // aiKey reads the saved key; errNoAIKey when there is none.
@@ -286,22 +334,105 @@ type AgentAnswer struct {
 	ai.AskResult
 	SkillsRead  []string       `json:"skillsRead"`
 	SkillsSaved []domain.Skill `json:"skillsSaved"`
+	// ChecksRead are the checks whose records the agent read, each by its title and card.
+	ChecksRead []string `json:"checksRead"`
+	// Page is the title of the page the question was asked about; "" for none.
+	Page string `json:"page"`
+	// Conversation is the id of the kept conversation this answer belongs to; "" for a question on its own.
+	Conversation string `json:"conversation"`
 }
 
-// AskAgent asks the SQL agent one question, with the skills of serverID and database (0 and "" for
-// global only). The agent may save skills; each ask writes one ai_call row. Nothing that names the
-// server leaves the machine: the agent is told "this server" and "this database". The answer carries
-// what was done even when err is set, so a skill saved before a failure is still reported.
-func (a *AI) AskAgent(ctx context.Context, question string, serverID int64, database string) (AgentAnswer, error) {
-	out := AgentAnswer{SkillsRead: []string{}, SkillsSaved: []domain.Skill{}}
-	question = strings.TrimSpace(question)
+// The most of a page an ask may carry. A longer text is refused, never cut: half a page reads as the
+// whole of it.
+const (
+	maxPageText  = 60000
+	maxPageTitle = 200
+)
+
+// agentPage checks the page an ask came with and tidies it: no text is no page, a page has a title,
+// and a title is one line. The title is kakapo's own name for the page ("Blocking", "Upkeep"), never an
+// object's name: it is sent outside the marks the text is sent between.
+func agentPage(p ai.Page) (ai.Page, error) {
+	p.Title, p.Text = strings.Join(strings.Fields(p.Title), " "), strings.TrimSpace(p.Text)
+	if p.Text == "" {
+		return ai.Page{}, nil
+	}
+	if n := utf8.RuneCountInString(p.Text); n > maxPageText {
+		return ai.Page{}, newError(KindInvalid, "This page's text is too long to send with a question: %d characters, and the most is %d. Ask about one part of it.", n, maxPageText)
+	}
+	if p.Title == "" {
+		return ai.Page{}, newError(KindInvalid, "A page sent with a question needs its title.")
+	}
+	if utf8.RuneCountInString(p.Title) > maxPageTitle {
+		return ai.Page{}, newError(KindInvalid, "The page's title is too long: the most is %d characters.", maxPageTitle)
+	}
+	return p, nil
+}
+
+// The question kakapo asks for the person who presses "Explain this page".
+const explainQuestion = "Explain this page in plain words: what it shows, what matters most on it, and what to do next."
+
+// AgentAsk is one question to the SQL agent.
+type AgentAsk struct {
+	Question string `json:"question"`
+	// Server and Database are what the question is about (0 and "" for no server): they pick the
+	// skills the agent may read and what "this server" and "this database" mean.
+	Server   int64  `json:"server"`
+	Database string `json:"database"`
+	// Page is the page of kakapo the person asks about, as the text kakapo wrote for it (a Copy text)
+	// and the screen hands back; left out for none. Nothing is read for it: the agent sees what the
+	// person sees. A page's text names the server, the database and what is on them, and it leaves the
+	// machine.
+	Page ai.Page `json:"page"`
+	// Explain asks explainQuestion about Page instead of a question the person typed.
+	Explain bool `json:"explain"`
+	// Conversation is "" for a question on its own, "new" to start a conversation kakapo keeps, or
+	// the id of a kept one to go on with it.
+	Conversation string `json:"conversation"`
+}
+
+// AskAgent asks the SQL agent one question on its own and waits for the whole answer: what the
+// Skills screen does.
+func (a *AI) AskAgent(ctx context.Context, question string, serverID int64, database string, page ai.Page) (AgentAnswer, error) {
+	return a.Ask(ctx, AgentAsk{Question: question, Server: serverID, Database: database, Page: page}, nil)
+}
+
+// AgentEvent is one thing whoever asked is told while the agent answers.
+type AgentEvent struct {
+	// Type is "text" (Text is the next piece of the answer), "reset" (the text so far was a note
+	// before a tool call, not the answer: drop it) or "step" (Text says what the agent is doing).
+	Type string `json:"type"`
+	Text string `json:"text,omitempty"`
+}
+
+// Ask asks the SQL agent a question: on its own, or as the next one of a conversation (conversation.go).
+// The agent has the skills of in.Server and in.Database and kakapo's own record of its checks. Without
+// a page it is told only "this server" and "this database". Each ask writes one ai_call row, which
+// keeps a page's title and size and never its text. The answer carries what was done even when err is
+// set, so a skill saved before a failure is still reported. tell, when it is not nil, is told the
+// answer as it is written and what the agent does on the way; the answer returned is the whole of it
+// either way.
+func (a *AI) Ask(ctx context.Context, in AgentAsk, tell func(AgentEvent)) (AgentAnswer, error) {
+	out := AgentAnswer{SkillsRead: []string{}, SkillsSaved: []domain.Skill{}, ChecksRead: []string{}}
+	question := strings.TrimSpace(in.Question)
+	if in.Explain {
+		question = explainQuestion
+	}
 	if question == "" {
 		return out, newError(KindInvalid, "Type a question for the agent.")
 	}
 	if len(question) > 8000 {
 		return out, newError(KindInvalid, "Keep the question under 8,000 characters.")
 	}
-	skills, err := a.reach.Skills(ctx, serverID, database)
+	page, err := agentPage(in.Page)
+	if err != nil {
+		return out, err
+	}
+	if in.Explain && page.Text == "" {
+		return out, newError(KindInvalid, "There is no page to explain.")
+	}
+	out.Page = page.Title
+	level, err := a.access(ctx, in.Server)
 	if err != nil {
 		return out, err
 	}
@@ -309,22 +440,54 @@ func (a *AI) AskAgent(ctx context.Context, question string, serverID int64, data
 	if err != nil {
 		return out, err
 	}
+	conv, err := a.conversationFor(ctx, in, level, page.Text != "")
+	if err != nil {
+		return out, err
+	}
+	if !conv.busy.TryLock() {
+		return out, newError(KindConflict, "The agent is still answering the last question of this conversation.")
+	}
+	defer conv.busy.Unlock()
+	if conv.said.Asks() >= maxConversationAsks || conv.said.Tokens() > maxConversationTokens {
+		return out, newError(KindConflict, "This conversation is as long as kakapo keeps one. Start a new one.")
+	}
+	// A page the conversation was last sent is not sent again: it is in what was said already.
+	sent := page
+	if page == conv.lastPage {
+		sent = ai.Page{}
+	}
 	use := &agentUse{}
-	in := ai.AskInput{
-		Question: question,
-		Context:  domain.SkillCatalogue(skills, serverID > 0, database != ""),
-		Tools:    agentTools(a.reach, serverID, database, skills, use),
+	progress := ai.Progress{}
+	if tell != nil {
+		use.tell = func(doing string) { tell(AgentEvent{Type: "step", Text: doing}) }
+		progress.Text = func(piece string) { tell(AgentEvent{Type: "text", Text: piece}) }
+		progress.Reset = func() { tell(AgentEvent{Type: "reset"}) }
 	}
 	askCtx, cancel := context.WithTimeout(ctx, aiAskTimeout)
 	defer cancel()
-	res, err := c.Agent(askCtx, in)
+	res, err := c.Agent(askCtx, ai.AskInput{
+		Question:     question,
+		Context:      conv.context,
+		Tools:        conv.tools(a.reach, use),
+		Page:         sent,
+		Conversation: &conv.said,
+		Progress:     progress,
+	})
 	out.AskResult = res
 	out.SkillsRead = append(out.SkillsRead, use.skillsRead...)
 	out.SkillsSaved = append(out.SkillsSaved, use.skillsSaved...)
+	out.ChecksRead = append(out.ChecksRead, use.checksRead...)
+	if err == nil {
+		if sent.Text != "" {
+			conv.lastPage = page
+		}
+		out.Conversation = a.keep(in.Conversation, conv)
+	}
 
-	call := store.AICall{Purpose: "agent", Model: res.Model, ServerID: serverID, Database: database, Rounds: res.Rounds,
+	call := store.AICall{Purpose: "agent", Model: res.Model, ServerID: in.Server, Database: in.Database, Rounds: res.Rounds,
 		InputTokens: res.InputTokens, OutputTokens: res.OutputTokens, SkillsRead: out.SkillsRead,
-		Question: question, Answer: res.Answer}
+		Question: question, Answer: res.Answer, Access: string(level), ChecksRead: out.ChecksRead,
+		PageTitle: page.Title, PageChars: utf8.RuneCountInString(sent.Text)}
 	for _, k := range out.SkillsSaved {
 		call.SkillsSaved = append(call.SkillsSaved, k.Name)
 	}

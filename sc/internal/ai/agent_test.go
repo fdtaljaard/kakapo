@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"sqlmonitor/internal/ai/aitest"
 )
 
 // The loop against a stand-in for Anthropic: each call takes the next scripted reply, and every
@@ -37,7 +39,8 @@ func (s *standIn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, `{"type":"error","error":{"type":"api_error","message":"no reply scripted"}}`)
 		return
 	}
-	io.WriteString(w, s.replies[0])
+	// kakapo asks for every reply as a stream.
+	aitest.Stream(w, s.replies[0])
 	s.replies = s.replies[1:]
 }
 
@@ -204,5 +207,146 @@ func TestAgentWithoutTools(t *testing.T) {
 	}
 	if tools, ok := first["tools"]; ok && string(tools) != "[]" && string(tools) != "null" {
 		t.Errorf("tools sent: %s", tools)
+	}
+}
+
+// The answer is told as it is written. What was written before a tool call was a note, not the
+// answer, so whoever is told drops it.
+func TestAgentTellsTheAnswerAsItIsWritten(t *testing.T) {
+	c, fake := newTestClient(t)
+	runs := 0
+	fake.replies = []string{
+		reply("tool_use", say("Let me look that up."), toolUse("tu_1", "echo", `{"word":"one"}`)),
+		reply("end_turn", say("The answer is one.")),
+	}
+	told, pieces := "", 0
+	res, err := c.Agent(context.Background(), AskInput{Question: "Say it.", Tools: []Tool{echo(&runs)}, Progress: Progress{
+		Text:  func(piece string) { told += piece; pieces++ },
+		Reset: func() { told += "|" },
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if told != "Let me look that up.|The answer is one." || pieces < 4 || res.Answer != "The answer is one." {
+		t.Errorf("told %q in %d pieces, answered %q", told, pieces, res.Answer)
+	}
+	if !strings.Contains(fake.bodies[0], `"stream":true`) {
+		t.Errorf("the request did not ask for a stream")
+	}
+}
+
+// When a model's safety checks decline part-way through a reply, another model goes on from the text
+// (the "fallback" block marks where). Anthropic's rule for sending such a reply back: the block stays
+// where it was, the text stays, and a tool call made before it is left out. It is not run either.
+func TestAgentAfterAFallbackPartWayThroughAReply(t *testing.T) {
+	c, fake := newTestClient(t)
+	ran := []string{}
+	tool := Tool{
+		Name: "echo", Description: "Say it back.",
+		Fields: map[string]any{"word": Text("The word.")}, Required: []string{"word"},
+		Run: func(_ context.Context, input json.RawMessage) (string, error) {
+			ran = append(ran, string(input))
+			return "ok", nil
+		},
+	}
+	fallback := `{"type":"fallback","from":{"model":"claude-opus-5-5"},"to":{"model":"claude-opus-5"},"trigger":{"type":"refusal","category":"cyber"}}`
+	fake.replies = []string{
+		reply("tool_use", say("First, "), toolUse("tu_declined", "echo", `{"word":"declined"}`), fallback, toolUse("tu_kept", "echo", `{"word":"kept"}`)),
+		reply("end_turn", say("Done.")),
+	}
+	res, err := c.Agent(context.Background(), AskInput{Question: "Say it.", Tools: []Tool{tool}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ran) != 1 || ran[0] != `{"word":"kept"}` || res.Answer != "Done." {
+		t.Errorf("ran %v, answered %q", ran, res.Answer)
+	}
+	var second struct {
+		Messages []struct {
+			Role    string `json:"role"`
+			Content []struct {
+				Type string `json:"type"`
+				ID   string `json:"id"`
+				For  string `json:"tool_use_id"`
+			} `json:"content"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal([]byte(fake.bodies[1]), &second); err != nil {
+		t.Fatal(err)
+	}
+	got := []string{}
+	for _, m := range second.Messages[1:] {
+		for _, b := range m.Content {
+			got = append(got, m.Role+" "+b.Type+" "+b.ID+b.For)
+		}
+	}
+	want := []string{"assistant text ", "assistant fallback ", "assistant tool_use tu_kept", "user tool_result tu_kept"}
+	if strings.Join(got, "; ") != strings.Join(want, "; ") {
+		t.Errorf("the reply as sent back: %v\nwant: %v\n%s", got, want, fake.bodies[1])
+	}
+}
+
+// A stream that breaks off, an error in the middle of one, and a question that is stopped: each is an
+// error in plain words, and nothing of the ask is added to its conversation.
+func TestAgentWhenTheStreamDoesNotFinish(t *testing.T) {
+	started := `event: message_start
+data: {"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":"claude-opus-5-5","content":[],"stop_reason":null,"usage":{"input_tokens":1,"output_tokens":0}}}
+
+event: content_block_start
+data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"The answer is"}}
+
+`
+	cases := []struct{ name, stream, want string }{
+		{"breaks off", started, "stopped before it was finished"},
+		{"an error in the middle", started + "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}\n\n", "Anthropic"},
+	}
+	for _, tc := range cases {
+		c, fake := newTestClient(t)
+		conv := &Conversation{}
+		fake.replies = []string{aitest.Raw + tc.stream}
+		told := ""
+		res, err := c.Agent(context.Background(), AskInput{Question: "Say it.", Conversation: conv,
+			Progress: Progress{Text: func(piece string) { told += piece }}})
+		var ae *Error
+		if !errors.As(err, &ae) || !strings.Contains(ae.Msg, tc.want) || res.Answer != "" {
+			t.Errorf("%s: got %v, answer %q", tc.name, err, res.Answer)
+		}
+		if told != "The answer is" || conv.Asks() != 0 || len(conv.messages) != 0 {
+			t.Errorf("%s: told %q, the conversation has %d asks and %d messages", tc.name, told, conv.Asks(), len(conv.messages))
+		}
+	}
+
+	c, fake := newTestClient(t)
+	fake.replies = []string{reply("end_turn", say("Too late."))}
+	ctx, stop := context.WithCancel(context.Background())
+	stop()
+	_, err := c.Agent(ctx, AskInput{Question: "Say it."})
+	var ae *Error
+	if !errors.As(err, &ae) || ae.Msg != "The question was stopped before it was answered." {
+		t.Errorf("a stopped question: %v", err)
+	}
+}
+
+// A conversation: each question is sent with everything said before it, and the request asks
+// Anthropic to cache up to its last block.
+func TestAgentGoesOnWithAConversation(t *testing.T) {
+	c, fake := newTestClient(t)
+	conv := &Conversation{}
+	fake.replies = []string{reply("end_turn", say("One.")), reply("end_turn", say("Two."))}
+	for _, q := range []string{"First?", "Second?"} {
+		if _, err := c.Agent(context.Background(), AskInput{Question: q, Conversation: conv}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if conv.Asks() != 2 || conv.Tokens() != 120 || len(conv.messages) != 4 {
+		t.Errorf("the conversation: %d asks, %d tokens, %d messages", conv.Asks(), conv.Tokens(), len(conv.messages))
+	}
+	for _, want := range []string{`"First?"`, `"One."`, `"Second?"`, `"fallbacks":"default","cache_control":{"type":"ephemeral"}`} {
+		if !strings.Contains(fake.bodies[1], want) {
+			t.Errorf("the second request lacks %s: %s", want, fake.bodies[1])
+		}
 	}
 }

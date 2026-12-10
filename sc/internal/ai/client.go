@@ -133,11 +133,42 @@ type request struct {
 	messages []anthropic.BetaMessageParam
 	tools    []anthropic.BetaToolUnionParam
 	effort   string
+	// cacheTail asks Anthropic to cache the request up to its last block as well, so the next round of
+	// an ask, and the next question of a conversation, reads what this one sent instead of paying for
+	// it again. The system blocks carry their own mark.
+	cacheTail bool
+	// progress is told the reply's text as it is written.
+	progress Progress
 }
 
-// send makes one call. When Anthropic's safety checks decline it on the chosen model, the server
-// retries it on the model Anthropic recommends for that case (fallbacks "default"), in the same call.
-// A refusal or a reply cut off at maxTokens is an error: nothing from it is kept.
+// Progress is how whoever asked is told what Claude writes while it writes it. The zero value tells
+// nothing.
+type Progress struct {
+	// Text is given each piece of text as it arrives.
+	Text func(piece string)
+	// Reset says that the text given so far is not part of the answer after all: it was a note
+	// written before a tool call.
+	Reset func()
+}
+
+func (p Progress) text(piece string) {
+	if p.Text != nil && piece != "" {
+		p.Text(piece)
+	}
+}
+
+func (p Progress) reset() {
+	if p.Reset != nil {
+		p.Reset()
+	}
+}
+
+// send makes one call and reads the reply as a stream, so a long answer is never one silent wait.
+// When Anthropic's safety checks decline it on the chosen model, the server retries it on the model
+// Anthropic recommends for that case (fallbacks "default"), in the same call: when that happens after
+// some text was written, the text stays and the other model goes on from it (lastFallback). A
+// refusal, a reply cut off at maxTokens or a stream that ends early is an error: nothing from it is
+// kept.
 func (c *Client) send(ctx context.Context, r request) (*anthropic.BetaMessage, error) {
 	params := anthropic.BetaMessageNewParams{
 		Model:     c.model,
@@ -154,11 +185,30 @@ func (c *Client) send(ctx context.Context, r request) (*anthropic.BetaMessage, e
 	if r.effort != "" {
 		params.OutputConfig.Effort = anthropic.BetaOutputConfigEffort(r.effort)
 	}
-	msg, err := c.c.Beta.Messages.New(ctx, params)
-	if err != nil {
+	if r.cacheTail {
+		params.CacheControl = anthropic.NewBetaCacheControlEphemeralParam()
+	}
+	stream := c.c.Beta.Messages.NewStreaming(ctx, params)
+	defer stream.Close()
+	msg := &anthropic.BetaMessage{}
+	for stream.Next() {
+		event := stream.Current()
+		if err := msg.Accumulate(event); err != nil {
+			return nil, &Error{fmt.Sprintf("Anthropic's reply could not be read: %v", err)}
+		}
+		if event.Type == "content_block_delta" && event.Delta.Type == "text_delta" {
+			r.progress.text(event.Delta.Text)
+		}
+	}
+	if err := stream.Err(); err != nil {
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		}
 		return nil, explain(err, c.model)
 	}
 	switch msg.StopReason {
+	case "":
+		return nil, &Error{"Anthropic's reply stopped before it was finished. Nothing was kept."}
 	case anthropic.BetaStopReasonRefusal:
 		why := strings.TrimRight(strings.TrimSpace(msg.StopDetails.Explanation), ".")
 		if why == "" {
@@ -169,6 +219,39 @@ func (c *Client) send(ctx context.Context, r request) (*anthropic.BetaMessage, e
 		return nil, &Error{"Claude ran out of room before it finished. Nothing was kept."}
 	}
 	return msg, nil
+}
+
+// lastFallback is where in a reply the last model took over from one whose safety checks declined
+// part-way: the index of the last "fallback" block, or -1 when the reply is one model's. What comes
+// before it is the declined model's: its text stands, and its thinking and its tool calls do not.
+func lastFallback(msg *anthropic.BetaMessage) int {
+	at := -1
+	for i, block := range msg.Content {
+		if block.Type == "fallback" {
+			at = i
+		}
+	}
+	return at
+}
+
+// turnOf is a reply as the turn it is sent back as. Anthropic's rule for a reply with a fallback in
+// it: the fallback block stays where it was, and the thinking and tool calls before it are left out.
+func turnOf(msg *anthropic.BetaMessage) anthropic.BetaMessageParam {
+	turn := msg.ToParam()
+	boundary := lastFallback(msg)
+	if boundary < 0 || turn.OfAssistant == nil {
+		return turn
+	}
+	kept := turn.OfAssistant.Content[:0:0]
+	for i, block := range turn.OfAssistant.Content {
+		switch kind := msg.Content[i].Type; {
+		case i < boundary && (kind == "thinking" || kind == "redacted_thinking" || kind == "tool_use"):
+		default:
+			kept = append(kept, block)
+		}
+	}
+	turn.OfAssistant.Content = kept
+	return turn
 }
 
 // textOf joins the text blocks of a reply.
@@ -191,7 +274,10 @@ func (e *Error) Error() string { return e.Msg }
 // explain turns what the SDK returned into words for the user. The SDK has already retried what can
 // be retried (rate limits, overload, lost connections) before this sees it.
 func explain(err error, model string) error {
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+	if errors.Is(err, context.Canceled) {
+		return &Error{"The question was stopped before it was answered."}
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
 		return &Error{fmt.Sprintf("Anthropic did not answer in time: %v", err)}
 	}
 	var apierr *anthropic.Error

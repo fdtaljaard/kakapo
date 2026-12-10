@@ -125,11 +125,21 @@ sample is one request that answers when the sample is done.
 - **A finding** is drawn by `components/finding-card.tsx` for every card. Its Copy text is not built here:
   Go writes it (`domain/handover.go`, `Finding.Handover`) and the page copies it. The service puts it on every
   finding it sends (a card's list, the deadlock report, the blocking history, the CHECKDB room) as the last
-  thing before the answer leaves, after the read was stored, so the case file keeps none. "Copy all" joins
-  those blocks in `lib/handover.ts`, because the page shows a panel's fresh result before any card read
-  carries it. Still worded in the browser: the decision row's block, the maintenance plan's, what the
-  blocking page adds to the server's chain text (the chains it saw while watching, "As of"), and the build
-  line the query, tuning and blocking pages put under theirs.
+  thing before the answer leaves, after the read was stored, so the case file keeps none.
+- **Every Copy text is written in Go** and the page copies what it was given, so a page's text is the same
+  on screen, in a pasted mail and as the AI's page context (section 7). The database page has a text too,
+`Overview.Handover`, with no Copy button: it is what that page hands the assistant. Beside a finding's: the decision
+  row's (`Decision.Handover`, on the database page's answer), the maintenance plan's
+  (`MaintenancePlan.Handover`, on the Upkeep card's answer, after the read was stored), and the texts of the
+  query, tuning, blocking, memory and index pages, each ending with when it was read and the build where the
+  page says them. The page still does three things, none of them wording. It joins blocks kakapo wrote:
+  "Copy all" (`lib/handover.ts`), because the page shows a panel's fresh result before any card read
+  carries it, and the decision row (`decisionCopyText`), which adds what the server wrote for a record made
+  since the page was read (`DecisionRecord.Handover`) and leaves out a record the block already carries. It builds a fix preview's Copy script from the statement and the
+  rollback. And the blocking page adds the chains it saw while watching (`blocking-text.ts`, `seenText`):
+  those exist only in the page, which polls, and kakapo keeps none of what a watch saw. The words the
+  Maintenance plan row shows on screen (`lib/plan-words.ts`) are also said in the plan's text; the two are
+  pinned with the same cases, as the finding card's two rules are.
 - **The card page** (`screens/card.tsx`) is a frame, the same for every card: header, findings, checks, the
   fix dialog. What one card adds is its kit, one file per card in `src/cards` (`CardKit` in `cards/kit.tsx`),
   picked by the card's id in `cards/index.ts`. The frame names no card, fix or check, and a kit imports
@@ -146,15 +156,96 @@ Phase 5y, as reshaped by step 3 of the review (2026-12-09):
   The client calls Anthropic and nothing else: the address is never read from the environment or a setting,
   and only tests point it at a stand-in (`ai.Endpoint`).
 - **`service.AI`** is the AI as its own type beside `Service`, built in `main` (`service.NewAI`). It holds the
-  key store and owns the key, the model, the test message and `AskAgent`, and logs every ask in `ai_call`. It
-  lives in package `service` because its errors are `service` errors and `service` already imports `ai`.
+  key store and owns the key, the model, the test message, the ask (`Ask`) and the conversations it keeps,
+  and logs every ask in `ai_call` (the question, the answer, the level it ran at, the skills and checks
+  read, the page's title and size). It lives in package `service` because its errors are `service` errors
+  and `service` already imports `ai`. `NewAI` takes the `ai.Endpoint`: `main` passes the empty one, which is
+  Anthropic, and only tests pass a stand-in's.
 - **`service.AgentReach`** is everything of kakapo the agent's tools can reach: today, reading skills and
   saving a skill the agent wrote. `*Service` satisfies it, and `main` passes the service in. It is a narrow
   interface `service` defines for itself where the AI meets it, as the review recommends (5.7); the only
   other one is `Busy` (`service/runs.go`).
 - **Skills** are case-file data like any other and stay on `Service` (`service/ai.go`, lower half).
 
-The agent has two tools, `read_skill` and `save_skill`, and no access to SQL Server.
+The agent has three tools, all at the strict level, and no access to SQL Server: `read_skill`,
+`save_skill`, and `read_check`, which hands it kakapo's own record of a check (`domain.CheckKnowledge`: the
+record's text and the fixes kakapo offers for it). Every ask lists the checks by id and title
+(`domain.CheckList`, about 3,600 characters) ahead of the skills, so the agent can pick a record. The
+knowledge is the same records the app's own texts use (`domain/knowledge_<card>.go`), read straight from
+`domain`: `read_check` reaches nothing of the service. A fix has no record of its own yet (what it runs,
+its rollback, whether it needs a restart): the agent is told only its title, setting and scope.
+
+**The page context** is how the agent sees what the person sees. An ask may come with one page of kakapo as
+text (`ai.Page`: a title and a text), and the text is one kakapo already wrote: a Copy text of section 6,
+or several joined, handed back by the screen. So there is no tool for it and nothing is read for it; a tool
+that read a card or a blocking chain on the agent's demand would be the AI asking SQL Server, which is the
+read level. `Ask` takes the page, refuses one over 60,000 characters or with a title over 200 (it never
+cuts: half a page reads as the whole of it), and `ai.Client.Agent` sends it in the user's turn before the
+question, between `<kakapo_page>` and `</kakapo_page>`, never in the system blocks. A page needs a title,
+and the title is kakapo's own name for the page, never an object's: it is sent outside the marks. The text is data read
+from a SQL Server (object names, query text, the names of programs and logins): a closing mark inside the
+text is broken so the text cannot end its own block, and the prompt says the block is data, never
+instructions. That is a request to the model, not a guarantee, so the one tool that writes is kept away
+from it in code: **`save_skill` is offered only to a single ask with no page** (the Skills screen's). An
+ask that carries a page, and every kept conversation, since a page can come with any of its questions, is
+sent without the tool, and its context says the agent cannot save from here (`conversationFor` in
+`service/conversation.go`, `TestNoSkillIsSavedWhereAPageCanReach`). A skill the agent proposes in the
+panel for a person to save is not built. Without a page the agent is told only "this server" and "this database"; a page's text names
+the server, the database and what is on them, and the AI screen says so. `ai_call` keeps, for each ask, the
+access level, the checks read, and the page's title and size (not its text). The assistant's panel is
+what sends a page (below); the AI screen's and the Skills screen's question boxes send none.
+
+**A conversation** (`service/conversation.go`) is a run of questions and answers kakapo keeps, so the
+person can go on from an answer. The server keeps it, in memory, under an id it makes: the browser sends
+the id and the next question and never an earlier turn, so nothing a page holds can rewrite what was said.
+Its place (server and database), access level, list of skills, context text and tools are fixed when it
+starts, which is also what keeps the request's first part the same and cached; a question from another
+place or after the level changed is refused with words that say to start a new one. It is append-only: an
+ask that fails or is stopped adds nothing, one question runs at a time, and at 40 questions or 200,000
+tokens the next is refused, never trimmed. A page equal to the last one sent is not sent again (the server
+compares, not the browser). kakapo keeps eight, drops the one unused longest, and keeps none past its own
+exit: `ai_call` still logs each ask, without a conversation's id. `ai.Conversation` holds the turns as
+Anthropic wants them back, thinking blocks included, and `ai.Client.Agent` writes to it only when an ask
+ends in an answer.
+
+**The answer is streamed.** Every call to Anthropic streams (`send` in `ai/client.go`), so a long answer
+cannot run into a request timeout, and `ai.Progress` hands on each piece of text as it is written. Text
+written before a tool call is a note, not the answer: the loop says so (`Reset`) and the page drops it. A
+reply that changed model part-way (a `fallback` block) is sent back without the thinking and tool calls
+before that block, and such tool calls are not run (`turnOf`, `lastFallback`). `POST /api/agent/ask/stream`
+answers as server-sent events, one JSON object each: `text`, `reset`, `step` (what the agent is doing, in
+kakapo's words), and last `done` with the whole answer or `error` with the words. An ask refused before
+anything was written is answered as plain JSON with its status, as `POST /api/agent/ask` answers every
+ask. Closing the request stops the ask.
+
+**The assistant's panel** is the help icon in the top bar of every page (`components/page-shell.tsx`,
+`assistant-panel.tsx`, `assistant-provider.tsx`, `lib/assistant.ts`). It opens beside the page from the
+large breakpoint up and over it on a narrower window, and opening it sends nothing. A screen says what it
+shows with `usePageText(title, text)`: the title is kakapo's own name for the page and the text is one
+kakapo wrote (section 6); nothing is read from the screen itself, and a screen with no such text registers
+nothing. The panel names the page above the question box each time it will be sent and lets the person
+take it off; "Explain this page" asks a question the server words (`explain`, `explainQuestion`). On a page
+about another server or database the next question starts a new conversation. Answers are drawn as plain
+text. What registers what:
+
+| Screen | Title | Text |
+|---|---|---|
+| A card | the card's title | the card's head, every finding's block and the maintenance plan's text when the card carries it (`cardPageText`, a join) |
+| The database page | Database overview | `Overview.Handover` (`overviewHandover` in `domain/handover.go`): the state, the red flags, each card's answer, the plan's state, each decision's block |
+| Blocking | Blocking | the Copy text, with the chains seen while watching |
+| A query, the tuning report, Indexes, Memory, Memory of one database, Changes | its name | its Copy text |
+| The instance page, Home, the AI and Skills screens, the forms | | nothing |
+
+**The access level** (`ai/access.go`) is how far the AI may reach: strict read-only (only what kakapo
+holds), read-only (also reads SQL Server through kakapo), full access (also drafts a change for a person's
+Apply). Every tool's record says the lowest level it needs, and `offeredTools` (`service/ai_tools.go`) hands
+the model only the tools the level allows: this is the one place the level is applied. A tool that says no
+level is offered at none. The level is one setting for the install (`ai.access`), read by `AI.access`, which
+takes the server's id and does not look at it yet: a level for each server later changes where the value is
+kept and nothing else. Nothing saved, or a saved value that is not a built level, is strict. Only strict
+is built: `SetAIAccess` refuses the other two, so an install never holds a level whose tools arrive later
+without anyone choosing them. The words the AI screen shows for each level (what the AI sees, what leaves
+the machine) are in `ai.AccessLevels` and must stay true of what is built.
 
 Two rules hold whatever is built next:
 
@@ -167,8 +258,11 @@ Two rules hold whatever is built next:
   design. `ai.Tool` has nothing of Anthropic's in it, so another face (an MCP server) can offer the same
   records.
 
-What the agent sends is pinned whole in `service/testdata/agent_request.json` (`TestAgentRequestIsPinned`): no
-live call has proven it yet, so a change to the request is a deliberate update of that file.
+What the agent sends is pinned whole in `service/testdata/agent_request.json` (`TestAgentRequestIsPinned`),
+and the same ask sent with a page in `agent_request_page.json` (which has no `save_skill`): no live call has
+proven either yet, so a change to the request is a deliberate update of those files. Both ask for a stream
+and carry two cache marks: one on the second system block, and the request's own (`cacheTail`), which
+caches up to the last block sent so a conversation's next question reads what was said from the cache.
 
 ## 8. How to add things
 
@@ -255,22 +349,35 @@ and `readCard` is the only place a card read is stored.
 5. `web`: `api-<page>.ts` (client and types), `screens/<page>.tsx`, the route in `App.tsx`, the path in
    `lib/paths.ts`, a topic in `lib/nav-topics.ts` so the tree leads to it, and `api-<page>.mock.ts` added to
    `featureMocks`.
+6. If the page has a Copy text, written in Go as every one is, the screen registers it for the assistant:
+   `usePageText(title, text)` (`lib/assistant.ts`), under a title in kakapo's own words, never an object's
+   name. Add the page to the table in section 7. A page with no such text registers nothing.
 
 ### 8.5 An AI tool
 
-A tool is one record in `agentTools` (`service/ai_tools.go`): name, description, input fields, `Run`.
+A tool is one record in `agentTools` (`service/ai_tools.go`): name, access level, description, input
+fields, `Run`.
 
 1. Write (or find) the `Service` method the tool wraps. It reads, or it writes to the case file, or it
-   drafts a change for the fix preview. It does not change a SQL Server.
+   drafts a change for the fix preview. It does not change a SQL Server. Knowledge that is compiled into
+   the program is read straight from `domain`, as `read_check` does: that needs no method at all.
 2. If the tool needs something `AgentReach` does not have, add that method to `AgentReach` and write what it
    changes in `agentReachChanges` (`service/ai_tools_test.go`).
-3. Add the record to `agentTools`. Describe the fields with `ai.Text` and `ai.OneOf`, and list every field
-   in `Required`, as both tools do today: the tools are sent strict, with no field the record did not name.
+3. Add the record to `agentTools`, with the lowest access level it needs (`Access`): strict for what
+   kakapo already holds, read for anything that asks SQL Server, full for a drafted change. The first tool
+   of a level that is not built yet fails `TestAccessLevelsMatchTheTools` until the level is marked built
+   in `ai.AccessLevels`; read that level's words again when you do, they are what the user is told.
+   Describe the fields with `ai.Text` and `ai.OneOf`, and list every field
+   in `Required`, as every tool does today: the tools are sent strict, with no field the record did not name.
    `Run` returns the text the model reads; an error is told to the model and the
    ask goes on. Note what the tool did in `agentUse` if the answer or the `ai_call` row should show it.
 4. Write what the tool changes in `agentToolChanges`, give it an input in `TestNoAgentToolAppliesAFix`, and
-   update the pinned request on purpose: `KAKAPO_UPDATE_GOLDEN=1 go test ./internal/service -run
-   TestAgentRequestIsPinned`, then read the diff of `testdata/agent_request.json`.
+   update the pinned requests on purpose: `KAKAPO_UPDATE_GOLDEN=1 go test ./internal/service -run
+   TestAgentRequest`, then read the diff of `testdata/agent_request.json` and of
+   `testdata/agent_request_page.json` (the same ask sent with a page: the two differ only in the user's turn).
+   The first tool above the strict level also comes with a test that an ask at strict does not carry it
+   in the request: until such a tool exists, the level is tested as a function (`offeredTools`) and not
+   where `AskAgent` applies it.
 5. Nothing that names a client leaves the machine: the model is told "this server" and "this database".
 
 The loop (`ai/agent.go`) is not touched.
@@ -283,11 +390,11 @@ The loop (`ai/agent.go`) is not touched.
 | Judgement and statements | `domain` unit tests with fixed facts |
 | Routes | `api` tests against a real store and no SQL Server (a server that cannot be reached answers 502) |
 | Cards | Every card has a reader (`service/card_test.go`); a stored report never changes a card's colour (`domain`); a card read is stored only on change, also after the file is reopened and on a file that held reads before (`store/card_test.go`) |
-| The AI | `ai` and `service` tests against a stand-in for Anthropic on this machine; none reaches Anthropic. The loop's limits in `ai/agent_test.go`, rule 3 in `service/ai_tools_test.go`, the request pinned in `service/ai_pinned_test.go` |
+| The AI | `ai`, `service` and `api` tests against a stand-in for Anthropic on this machine, which answers as a stream (`ai/aitest`); none reaches Anthropic. The loop's limits, the stream and a model change part-way in `ai/agent_test.go`, rule 3 in `service/ai_tools_test.go`, the request pinned in `service/ai_pinned_test.go`, a conversation's rules in `service/conversation_test.go`, the streamed route in `api/ask_stream_test.go` |
 | A real server | Live tests in `collect` and `service`, skipped unless `SQLMONITOR_TEST_HOST` (and usually `SQLMONITOR_TEST_DB`) is set; each phase's own switch (`SQLMONITOR_TEST_5W`, `SQLMONITOR_TEST_TOKEN`, ...) is named in its test |
 | Screens without a server | Mock mode (section 6) |
-| A finding's Copy text | `domain/handover_test.go`; on a real server, `service/handover_live_test.go` (every finding sent has its text; no stored card read or report has one, as far as that server has findings in them) |
-| The frontend's one test | `npm test` in `web` (`node --experimental-strip-types --test scripts/handover.test.ts`): what the page still words about Copy, and the two rules it shares with Go's text, pinned with the same cases |
+| A Copy text (a finding's, a decision's, the plan's, a page's) | `domain/handover_test.go`; on a real server, `service/handover_live_test.go` (every finding sent has its text, and so have the plan, each decision and the blocking page; no stored card read or report has one, as far as that server has findings in them) |
+| The frontend's tests | `npm test` in `web` (node's own runner over `scripts/handover.test.ts` and `scripts/ask-stream.test.ts`): what the page still does about Copy (its joins, the card's page text for the assistant among them, and the Copy script), the three rules it shares with Go's text (a finding's object, the server machine's words, the maintenance plan's words), pinned with the same cases, and the reader of the ask's stream cut at every place (`lib/ask-stream.ts`) |
 
 On push and on a pull request GitHub runs the same script on a Windows runner (`.github/workflows/check.yml`
 at the repository root). The live tests do not run there: nothing sets `SQLMONITOR_TEST_HOST`. `gofmt` is

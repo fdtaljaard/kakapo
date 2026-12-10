@@ -16,13 +16,12 @@ export const upkeepKit: CardKit = {
   fixTitle: (_f, fixId) => expressFixTitle(fixId),
 }
 
-function UpkeepMiddle({ detail, handover, fix }: CardPartProps) {
+function UpkeepMiddle({ detail, fix }: CardPartProps) {
   return (
     <Part id="maintenance-plan">
       <MaintenancePlanRow
         plan={detail.maintenancePlan}
         fixes={detail.fixes}
-        context={handover}
         onCreate={(piece) =>
           fix({
             fixId: piece.fixId ?? "",

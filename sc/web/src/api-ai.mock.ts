@@ -1,8 +1,10 @@
 // Dev only: the AI settings, the skills and the SQL agent (docs/phase5y-contract.md) with made-up data, so
 // the AI and Skills screens can be built and seen without a server or a key. Nothing here reaches Anthropic.
 // Set localStorage "mock.aiNoKey" to "1" to start without a saved key (the agent then refuses, as kakapo does).
+// Set "mock.aiReadBuilt" to "1" to see a second access level that can be chosen.
+// Set "mock.askFails" to "1" to see a streamed answer fail part-way (the assistant's panel).
 import { ApiError } from "./api"
-import type { AIReply, AISettings, AskResult, Skill, SkillDetail, SkillScope, SkillVersion } from "./api-ai"
+import type { AIAccess, AIAccessLevel, AIReply, AISettings, AskBody, AskEvent, AskResult, Skill, SkillDetail, SkillScope, SkillVersion } from "./api-ai"
 import type { FeatureMock } from "./api.mock"
 
 const iso = (daysAgo: number) => new Date(Date.now() - daysAgo * 86_400_000).toISOString()
@@ -14,13 +16,49 @@ const models = [
   { id: "claude-haiku-5-5", name: "Claude Haiku 5.5", when: "Cheapest, for simple work." },
 ]
 
+// The levels as internal/ai/access.go has them. With "mock.aiReadBuilt" the second one can be chosen, as it
+// will be once the read-only query exists.
+const accessLevels: AIAccessLevel[] = [
+  {
+    id: "strict",
+    name: "Strict read-only",
+    built: true,
+    sees: "Your question, the page of kakapo you ask it about, its skills and kakapo's own record of each of its checks. It cannot ask SQL Server anything.",
+    leaves: "Your question, the name and description of every skill that applies, and the full text of each skill it reads go to Anthropic, with kakapo's own text about its checks. When you ask about a page, so does that page's text, as kakapo wrote it for the page's Copy buttons: it names the server, the database and its objects, and can hold query text and the names of logins, programs and machines. In the assistant's panel each next question is sent with the questions and answers before it.",
+  },
+  {
+    id: "read",
+    name: "Read-only",
+    built: localStorage.getItem("mock.aiReadBuilt") === "1",
+    sees: "Also reads SQL Server through kakapo, with statements of its own that kakapo checks, limits and logs: SQL Server's own catalog, management views and Query Store, never the tables of a database.",
+    leaves: "Also what those reads return: object names, sizes, counts, query text and plans. Never a row of a table, and never a statistics histogram.",
+  },
+  {
+    id: "full",
+    name: "Full access",
+    built: false,
+    sees: "Also drafts a change. kakapo previews it, and only your Apply runs it: the AI never changes a server itself.",
+    leaves: "The same as Read-only.",
+  },
+]
+let access: AIAccess = "strict"
+
 let hasKey = localStorage.getItem("mock.aiNoKey") !== "1"
 let keyHint = "sk-ant-…m0ck"
 let model = models[0].id
 
 function settings(): AISettings {
   const m = models.find((x) => x.id === model) ?? models[0]
-  return { provider: "anthropic", hasKey, keyHint: hasKey ? keyHint : undefined, model: m.id, modelName: m.name, models }
+  return {
+    provider: "anthropic",
+    hasKey,
+    keyHint: hasKey ? keyHint : undefined,
+    model: m.id,
+    modelName: m.name,
+    models,
+    access,
+    accessLevels,
+  }
 }
 
 interface Stored extends Skill {
@@ -99,6 +137,16 @@ export const mockAI: FeatureMock = async (method, path, init) => {
     model = id
     return settings()
   }
+  if (path === "/api/ai/access" && method === "PUT") {
+    const id = body<{ access?: string }>().access ?? ""
+    const level = accessLevels.find((l) => l.id === id)
+    if (!level) throw new ApiError(`unknown access level "${id}"`, 400)
+    if (!level.built) {
+      throw new ApiError(`${level.name} is not built yet: the AI has nothing to do at that level. It stays at Strict read-only.`, 409)
+    }
+    access = level.id
+    return settings()
+  }
   if (path === "/api/ai/test-message" && method === "POST") {
     if (!hasKey) throw new ApiError("No Anthropic key is saved: add one on the AI page.", 409)
     await wait(900)
@@ -140,21 +188,83 @@ export const mockAI: FeatureMock = async (method, path, init) => {
   }
 
   if (path === "/api/agent/ask" && method === "POST") {
-    const ask = body<{ question: string; server: number; database: string }>()
-    if (!hasKey) throw new ApiError("No Anthropic key is saved: add one on the AI page.", 409)
-    if (!ask.question.trim()) throw new ApiError("a question is needed", 400)
+    const ask = body<AskBody>()
+    const result = mockAnswer(ask)
     await wait(2500)
-    const read = at(ask.server, ask.database).slice(0, 2)
-    const result: AskResult = {
-      answer:
-        "Mock data: no question was sent to Anthropic.\n\n" +
-        (read.length > 0 ? `I read ${read.map((k) => k.name).join(" and ")} first. ` : "") +
-        "With a real key the SQL agent answers here, in plain words, from the skills that apply and what kakapo has read.",
-      model, rounds: read.length + 1, inputTokens: 1840, outputTokens: 212,
-      skillsRead: read.map((k) => k.name),
-      skillsSaved: [],
-    }
+    mockKeep(result)
     return result
   }
   return undefined
+}
+
+// The agent's mock answer to one ask, refused as kakapo refuses (internal/service/ai.go). A conversation gets
+// an id and counts its questions, so the panel's going-on can be seen.
+const mockConversations = new Map<string, number>()
+
+function mockAnswer(ask: AskBody): AskResult {
+  if (!hasKey) throw new ApiError("No Anthropic API key is saved. Add one on the AI screen.", 409)
+  const page = ask.page?.text.trim() ? ask.page : undefined
+  if (ask.explain && !page) throw new ApiError("There is no page to explain.", 400)
+  if (!ask.explain && !ask.question.trim()) throw new ApiError("Type a question for the agent.", 400)
+  if (page && !page.title.trim()) throw new ApiError("A page sent with a question needs its title.", 400)
+  if (page && page.text.length > 60000) {
+    throw new ApiError(`This page's text is too long to send with a question: ${page.text.length} characters, and the most is 60000. Ask about one part of it.`, 400)
+  }
+  let conversation = ask.conversation ?? ""
+  if (conversation === "new") conversation = `mock-${mockConversations.size + 1}`
+  else if (conversation && !mockConversations.has(conversation) && !/^mock-\d+$/.test(conversation)) {
+    throw new ApiError("kakapo no longer has this conversation: it keeps one only while it runs. Start a new one.", 404)
+  }
+  // A question counts once it is answered (mockKeep): kakapo keeps nothing of one that failed or was stopped.
+  const asked = (mockConversations.get(conversation) ?? 0) + 1
+  const read = at(ask.server, ask.database).slice(0, 2)
+  const memory = /memory/i.test(ask.question) || /memory/i.test(page?.title ?? "")
+  return {
+    answer:
+      "Mock data: no question was sent to Anthropic.\n\n" +
+      (conversation ? `This is question ${asked} of this conversation. ` : "") +
+      (read.length > 0 ? `I read ${read.map((k) => k.name).join(" and ")} first. ` : "") +
+      (page ? `The page you sent is "${page.title.trim()}", ${page.text.length} characters, and begins: ${page.text.trim().split("\n")[0]}\n\n` : "No page came with the question. ") +
+      "With a real key the SQL agent answers here, in plain words, from the page, the skills that apply and kakapo's own record of its checks.",
+    model, rounds: read.length + 1, inputTokens: 1840, outputTokens: 212,
+    skillsRead: read.map((k) => k.name),
+    skillsSaved: [],
+    checksRead: memory ? ["Max server memory is configured (Setup and configuration)"] : [],
+    page: page?.title.trim() ?? "",
+    conversation,
+  }
+}
+
+function mockKeep(answer: AskResult) {
+  if (answer.conversation) mockConversations.set(answer.conversation, (mockConversations.get(answer.conversation) ?? 0) + 1)
+}
+
+// The ask as a stream (askStream in api-ai.ts): a note that is withdrawn, what the agent is doing, the
+// answer a few words at a time, then the whole answer. Set localStorage "mock.askFails" to "1" to see it
+// fail part-way.
+export async function mockAskStream(ask: AskBody, onEvent: (event: AskEvent) => void, signal?: AbortSignal): Promise<void> {
+  const result = mockAnswer(ask)
+  const pause = async (ms: number) => {
+    await wait(ms)
+    signal?.throwIfAborted()
+  }
+  await pause(700)
+  onEvent({ type: "text", text: "Let me look that up." })
+  await pause(500)
+  onEvent({ type: "reset" })
+  for (const name of [...result.checksRead.map((c) => `kakapo's record of the check ${c}`), ...result.skillsRead.map((k) => `the skill ${k}`)]) {
+    onEvent({ type: "step", text: `Reading ${name}` })
+    await pause(700)
+  }
+  const words = result.answer.split(/(?<= )/)
+  for (let i = 0; i < words.length; i += 3) {
+    onEvent({ type: "text", text: words.slice(i, i + 3).join("") })
+    await pause(60)
+    if (i > 12 && localStorage.getItem("mock.askFails") === "1") {
+      onEvent({ type: "error", error: "Anthropic is busy or down right now (529). Try again shortly.", answer: { ...result, answer: "" } })
+      return
+    }
+  }
+  mockKeep(result)
+  onEvent({ type: "done", answer: result })
 }

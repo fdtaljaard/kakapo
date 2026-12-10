@@ -1,7 +1,9 @@
 import { createContext, useContext } from "react"
 import { Link } from "react-router-dom"
+import { CircleQuestionMark } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
+import { useAssistant } from "@/lib/assistant"
 import { useBuildVersion } from "@/lib/build-version"
 import { aiPath, skillsPath } from "@/lib/paths"
 import { cn } from "@/lib/utils"
@@ -49,6 +51,7 @@ export function TopBar({ wide = false }: { wide?: boolean }) {
               Skills
             </Link>
           </nav>
+          <HelpButton />
           {version && (
             <span title={`Build ${version}`}>
               <span className="text-muted-foreground">Version </span>
@@ -58,6 +61,24 @@ export function TopBar({ wide = false }: { wide?: boolean }) {
         </div>
       </div>
     </div>
+  )
+}
+
+// The help icon, on every page: it opens the assistant's panel beside the page and sends nothing. What
+// the page shows goes to the AI only with a question asked there (lib/assistant.ts).
+function HelpButton() {
+  const assistant = useAssistant()
+  return (
+    <Button
+      variant={assistant.open ? "secondary" : "ghost"}
+      size="sm"
+      aria-pressed={assistant.open}
+      title="Ask about what is on this page"
+      onClick={() => assistant.setOpen(!assistant.open)}
+    >
+      <CircleQuestionMark />
+      Help
+    </Button>
   )
 }
 

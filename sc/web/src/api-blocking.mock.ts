@@ -217,6 +217,10 @@ function tree(database: string): BlockingTree {
     "",
     ...explain,
     ...(heads.length ? ["", "The chain (each session under the one it waits for)", ...heads.flatMap((h) => lines(h, 0))] : []),
+    // kakapo ends its text with when it was read and the build.
+    "",
+    `As of ${new Date().toISOString().slice(0, 16).replace("T", " ")} (UTC)`,
+    "From kakapo build mock",
   ].join("\n")
   return {
     capturedAt: new Date().toISOString(),

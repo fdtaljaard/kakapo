@@ -16,6 +16,9 @@ import (
 type Tool struct {
 	Name        string
 	Description string
+	// Access is the lowest level at which the model is offered this tool (access.go). It must be said:
+	// a tool with none is offered at no level.
+	Access Access
 	// Fields is the JSON Schema of each input field, by name; Required lists the ones that must be
 	// given. The input is always an object with no other fields.
 	Fields   map[string]any

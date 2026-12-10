@@ -14,6 +14,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useServers } from "@/hooks/use-servers"
+import { usePageText } from "@/lib/assistant"
 import { formatWhen } from "@/lib/format"
 import { mbText } from "@/lib/memory-format"
 import { cardPath, instancePath, memoryPath } from "@/lib/paths"
@@ -44,6 +45,7 @@ function ChangesPageView({ serverId }: { serverId: number }) {
   const flagged = params.get("flagged") === "1"
   const pageNo = Math.max(0, Number(params.get("page") ?? 0) || 0)
   const [load, setLoad] = useState<Load>({ kind: "loading" })
+  usePageText("Changes", load.kind === "ready" ? load.page.copy : null)
   const [attempt, setAttempt] = useState(0)
   const [typed, setTyped] = useState(problemAt)
 

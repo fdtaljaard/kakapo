@@ -5,6 +5,7 @@ import { Database, RotateCw } from "lucide-react"
 import { memoryApi, type DatabaseMemory, type IndexCacheRow } from "@/api-memory"
 import { CopyButton, ReadingLine, SnapshotList } from "@/components/memory-parts"
 import { useAsync } from "@/hooks/use-async"
+import { usePageText } from "@/lib/assistant"
 import { useSlowRead } from "@/hooks/use-slow-read"
 import { gbText, mbText, readWhen } from "@/lib/memory-format"
 import { PageCrumbs } from "@/components/page-crumbs"
@@ -37,6 +38,7 @@ function DatabaseView({ serverId, database }: { serverId: number; database: stri
 
   const [snapshot, setSnapshot] = useState<number | undefined>(undefined)
   const { load, reload, set } = useAsync(() => memoryApi.database(serverId, database, snapshot), [serverId, database, snapshot])
+  usePageText("Memory of one database", load.kind === "ready" ? load.value.detail?.handover : null)
   // Opens one snapshot, or with no id the last read; reads again even when it is the one shown.
   const open = (snapshotId?: number) => {
     setSnapshot(snapshotId)

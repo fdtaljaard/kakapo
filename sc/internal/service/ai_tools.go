@@ -32,15 +32,54 @@ type AgentReach interface {
 type agentUse struct {
 	skillsRead  []string
 	skillsSaved []domain.Skill
+	checksRead  []string // each by its title and card, as a person knows it
+	// tell, when it is not nil, is told what a tool is doing as it starts, in words for the person.
+	tell func(doing string)
 }
 
-// agentTools are the tools of one ask about serverID and database (0 and "" for no server), with the
-// skills that ask sees. What they do is noted in use.
+func (u *agentUse) doing(format string, args ...any) {
+	if u.tell != nil {
+		u.tell(fmt.Sprintf(format, args...))
+	}
+}
+
+// agentContext is what an ask is told after the agent's instructions: kakapo's checks, which never
+// change, then what this ask is about and the skills it may read, and last that it cannot save a
+// skill when it cannot (mayLearn false).
+func agentContext(skills []domain.Skill, onServer, onDatabase, mayLearn bool) string {
+	text := "kakapo's checks, by card (id: title):\n\n" + domain.CheckList() + "\n" + domain.SkillCatalogue(skills, onServer, onDatabase)
+	if !mayLearn {
+		text = strings.TrimRight(text, "\n") + "\n\n" + noSavingWords + "\n"
+	}
+	return text
+}
+
+// What an agent that is not offered save_skill is told (conversation.go has the rule).
+const noSavingWords = "You cannot save a skill here: save_skill is not offered, because the person may send a page of kakapo with a question. " +
+	"When you learn something that will still be true next time, say so in one sentence, and say that the person can save it as a skill on the Skills screen."
+
+const toolSaveSkill = "save_skill"
+
+// withoutTool is tools without the one named name.
+func withoutTool(tools []ai.Tool, name string) []ai.Tool {
+	out := []ai.Tool{}
+	for _, t := range tools {
+		if t.Name != name {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// agentTools are all the tools of one ask about serverID and database (0 and "" for no server), with
+// the skills that ask sees. What they do is noted in use. Each says the access level it needs; which of
+// them the model is offered is offeredTools' to say.
 func agentTools(reach AgentReach, serverID int64, database string, skills []domain.Skill, use *agentUse) []ai.Tool {
 	scopes := domain.SkillScopesFor(serverID > 0, database != "")
 	return []ai.Tool{
 		{
 			Name:        "read_skill",
+			Access:      ai.AccessStrict,
 			Description: "Read the full text of one of your skills, by its name from the list. Read a skill before you answer whenever it applies to the question.",
 			Fields:      map[string]any{"name": ai.Text("The skill's name, exactly as listed.")},
 			Required:    []string{"name"},
@@ -53,6 +92,7 @@ func agentTools(reach AgentReach, serverID int64, database string, skills []doma
 				}
 				for _, k := range skills {
 					if k.Name == args.Name {
+						use.doing("Reading the skill %s", k.Name)
 						use.skillsRead = appendOnce(use.skillsRead, k.Name)
 						return domain.SkillText(k), nil
 					}
@@ -61,7 +101,8 @@ func agentTools(reach AgentReach, serverID int64, database string, skills []doma
 			},
 		},
 		{
-			Name: "save_skill",
+			Name:   toolSaveSkill,
+			Access: ai.AccessStrict,
 			Description: "Save something you learned that will still be true next time, as a skill. " +
 				"Saving with the name and scope of an existing skill makes a new version of it: include what still holds.",
 			Fields: map[string]any{
@@ -88,11 +129,49 @@ func agentTools(reach AgentReach, serverID int64, database string, skills []doma
 				if err != nil {
 					return "", fmt.Errorf("Not saved: %v", err)
 				}
+				use.doing("Saved the skill %s", k.Name)
 				use.skillsSaved = append(use.skillsSaved, k)
 				return fmt.Sprintf("Saved %s (%s), version %d.", k.Name, domain.SkillScopeWords(k.Scope), k.Version), nil
 			},
 		},
+		{
+			// kakapo's own knowledge, compiled into the program: nothing of the service is reached.
+			Name:   "read_check",
+			Access: ai.AccessStrict,
+			Description: "Read kakapo's own record of one of its checks, by its id from the list: what the check asks, its rule, why it matters, " +
+				"how to see it was dealt with, what the rule rests on, and the fixes kakapo offers for it. " +
+				"Read the record before you explain a check or give a rule or a number from it.",
+			Fields:   map[string]any{"id": ai.Text("The check's id, exactly as listed, such as INS02.")},
+			Required: []string{"id"},
+			Run: func(_ context.Context, input json.RawMessage) (string, error) {
+				var args struct {
+					ID string `json:"id"`
+				}
+				if err := json.Unmarshal(input, &args); err != nil {
+					return "", fmt.Errorf("The input was not valid: %v", err)
+				}
+				c, record, ok := domain.CheckKnowledge(args.ID)
+				if !ok {
+					return "", fmt.Errorf("There is no check with the id %q. Use an id from the list of kakapo's checks.", args.ID)
+				}
+				use.doing("Reading kakapo's record of the check %s", domain.CheckName(c))
+				use.checksRead = appendOnce(use.checksRead, domain.CheckName(c))
+				return record, nil
+			},
+		},
 	}
+}
+
+// offeredTools are the tools of tools that an AI at level may be offered: those that need level or
+// less. A tool that names no level, or a level that is not known, is left out at every level.
+func offeredTools(tools []ai.Tool, level ai.Access) []ai.Tool {
+	out := []ai.Tool{}
+	for _, t := range tools {
+		if level.Allows(t.Access) {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 func appendOnce(list []string, v string) []string {

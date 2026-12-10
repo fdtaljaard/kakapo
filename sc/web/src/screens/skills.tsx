@@ -49,6 +49,14 @@ function placeWords(scope: SkillScope, server?: Server, database?: string): stri
 
 const madeByWords = (k: { madeBy: string }) => (k.madeBy === "agent" ? "learned by the agent" : "yours")
 
+// What the agent read for an answer: the page it was sent, its skills by name, kakapo's checks by title and
+// card.
+function readLine(r: AskResult): string {
+  const page = r.page ? [`the page ${r.page}`] : []
+  const read = [...page, ...r.skillsRead, ...r.checksRead.map((c) => `the check ${c}`)]
+  return read.length > 0 ? `Read ${read.join(", ")}` : "Read no skill and no check"
+}
+
 export function SkillsScreen() {
   const { load } = useServers()
   const servers = load.kind === "ready" ? load.value : []
@@ -309,9 +317,11 @@ function AskCard({
       <CardHeader>
         <CardTitle>Ask the agent</CardTitle>
         <CardDescription>
-          The SQL agent answers with the skills above, and saves what it learns as a skill of its own. It cannot see
-          the server yet: tell it what you know. Your question and the skills it reads are sent to Anthropic; the
-          server's name is not.
+          The SQL agent answers with the skills above and with kakapo's own record of its checks, and saves what it
+          learns as a skill of its own. It cannot see the server from here: tell it what you know. Your question, the
+          name and description of every skill listed above, and the full text of each skill it reads are sent to
+          Anthropic, with kakapo's own text about its checks. A question asked here carries no page of kakapo, so
+          the server's name is not sent unless you or a skill names it.
         </CardDescription>
       </CardHeader>
       <CardContent className="grid gap-3">
@@ -361,7 +371,7 @@ function AskCard({
               </p>
             )}
             <p className="text-xs text-muted-foreground">
-              {result.skillsRead.length > 0 ? `Read ${result.skillsRead.join(", ")} · ` : "Read no skills · "}
+              {readLine(result)} ·{" "}
               {result.model} · {result.inputTokens} tokens in, {result.outputTokens} out
             </p>
           </div>

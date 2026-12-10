@@ -224,6 +224,9 @@ export interface Overview {
   redFlags: RedFlags
   // Phase 5m: the decisions for this database (docs/phase5m-contract.md); the first is row versioning.
   decisions: Decision[]
+  // The page as text, written by kakapo (overviewHandover in internal/domain/handover.go): what the page
+  // hands the assistant when the person asks about it.
+  handover?: string
   // Phase 5x: the maintenance plan's colour and few words for the navigation tree (docs/phase5x-contract.md);
   // absent when the Upkeep read failed or the database is not online.
   maintenancePlan?: PlanSummary
@@ -261,6 +264,8 @@ export interface Decision {
   recordLine?: string
   reviewDue?: boolean
   history: DecisionRecord[] // newest first
+  // The row as one plain-text block, written by kakapo (internal/domain/handover.go): what Copy copies.
+  handover?: string
 }
 
 export interface DecisionLine {
@@ -292,6 +297,8 @@ export interface DecisionRecord {
   changeId?: number
   line?: string
   reviewDue?: boolean
+  // Only on the answer to Record a decision: what the row's Copy adds under the block it was given.
+  handover?: string
 }
 
 export interface DecisionInput {
@@ -595,6 +602,8 @@ export interface MaintenancePlan {
   express?: boolean
   order: string // why these times, with the source
   note?: string
+  // The whole plan as one plain-text block, written by kakapo: what "Copy for IT" copies.
+  handover?: string
 }
 
 // Phase 3e: DLK01, the deadlocks in system_health over the last 7 days grouped by the pair of

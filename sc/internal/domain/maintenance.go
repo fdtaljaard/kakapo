@@ -189,6 +189,9 @@ type MaintenancePlan struct {
 	Note    string `json:"note,omitempty"` // what could not be read, or why nothing can be created
 	// Summary is the plan in one colour and a few words, for the navigation tree (docs/phase5x-contract.md).
 	Summary PlanStatus `json:"summary"`
+	// Handover is the whole plan as one plain-text block: what "Copy for IT" copies (PlanHandover). It
+	// is written on the card's answer as it leaves, after the read was stored, so the case file keeps none.
+	Handover string `json:"handover,omitempty"`
 }
 
 // PlanStatus is the maintenance plan in one colour and a few words (docs/phase5x-contract.md): amber with

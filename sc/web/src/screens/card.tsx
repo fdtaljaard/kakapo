@@ -21,10 +21,10 @@ import { useCardDetail } from "@/hooks/use-card-detail"
 import { useScrollToHash } from "@/hooks/use-scroll-to-hash"
 import { useSharedOverview, type SharedOverview } from "@/hooks/use-shared-overview"
 import { useServers } from "@/hooks/use-servers"
-import { useBuildVersion } from "@/lib/build-version"
 import { FindingContext } from "@/lib/finding-context"
 import { formatWhen } from "@/lib/format"
-import { findingsFor, handoverAll, type HandoverContext } from "@/lib/handover"
+import { usePageText } from "@/lib/assistant"
+import { cardPageText, findingsFor, handoverAll, type HandoverContext } from "@/lib/handover"
 import { useCopy } from "@/lib/use-copy"
 import { twoWaysChoices } from "@/lib/two-ways"
 import { databasePagePath, instancePath } from "@/lib/paths"
@@ -91,21 +91,21 @@ function CardPage({
   const [appliedOn, setAppliedOn] = useState<Overview | null | undefined>(undefined)
   // Phase 4f: the dialog was closed while its long fix still runs in the background.
   const [stillRunning, setStillRunning] = useState<string | null>(null)
-  const version = useBuildVersion()
+
+  // What the assistant is handed when the person asks about this page: every block the page draws.
+  const card = det.detail?.card ?? ov.cards?.find((c) => c.id === cardId)
+  usePageText(card?.title ?? "", detail && card ? cardPageText(card, pageFindings(detail, kit), detail.maintenancePlan?.handover) : null)
 
   const server = load.kind === "ready" ? load.value.find((s) => s.id === serverId) : undefined
   if (load.kind === "ready" && !server) return <NotFound what="This instance is not registered (any more)." />
   if (det.notFound) return <NotFound what="There is no such card." />
-  const card = det.detail?.card ?? ov.cards?.find((c) => c.id === cardId)
 
-  // Where the page is, for what it words itself (the finding card's object and "Do this" label, the
-  // maintenance plan's Copy block): @@SERVERNAME from the overview when there is one, else the registered
-  // host. A finding's own Copy block is written by kakapo and says where and when itself.
+  // Where the page is, for the two words the finding card shows itself (its object and its "Do this" label):
+  // @@SERVERNAME from the overview when there is one, else the registered host. Every Copy block is written
+  // by kakapo and says where and when itself.
   const handover: HandoverContext = {
     server: ov.overview?.instance.serverName || server?.host || "",
     database,
-    asOf: card?.asOf ? formatWhen(card.asOf) : "",
-    version,
     machine: ov.overview?.instance.machineName || undefined,
     onServer: ov.overview?.instance.onServer,
   }

@@ -1,17 +1,16 @@
-// What the page still words about Copy (docs/phase4a-contract.md). A finding's own block is written by kakapo
-// and tested there (internal/domain/handover_test.go); here: the Copy label, "Copy all" as a join of the
-// blocks, the Copy script, the decision row's block, and the two rules the finding card shares with the block
-// (findingObject, machineWords), pinned with the same cases as HandoverObject and MachineWords in Go.
+// What the page still words about Copy (docs/phase4a-contract.md). Every Copy block is written by kakapo and
+// tested there (internal/domain/handover_test.go); here: the Copy label, "Copy all" as a join of the blocks,
+// the decision row's Copy as a join too, the Copy script, and the words the page shares with a block, pinned with the same cases as in Go (the
+// finding card's findingObject and machineWords, the Maintenance plan row's status and job words).
 // vitest is not set up, so this runs under plain node, which strips the types:
 //   node --experimental-strip-types --test scripts/handover.test.ts   (from web/; node 23.6+ needs no flag)
 
 import { test } from "node:test"
 import assert from "node:assert/strict"
 
-import type { Decision, Finding } from "../src/api.ts"
-import { copyLabel, decisionHandoverText, findingObject, findingsFor, handoverAll, machineWords, scriptText } from "../src/lib/handover.ts"
-
-const ctx = { server: "CLIENTSQL01\\WMS", database: "GraniteTest", asOf: "09:21", version: "2026.11.03-abc123" }
+import type { DecisionRecord, Finding } from "../src/api.ts"
+import { cardPageText, copyLabel, decisionCopyText, findingObject, findingsFor, handoverAll, machineWords, scriptText } from "../src/lib/handover.ts"
+import { planJobWords, planStatusWord } from "../src/lib/plan-words.ts"
 
 const bak02: Finding = {
   checkId: "BAK02",
@@ -52,42 +51,58 @@ test("copy script: the statement, then the rollback commented out", () => {
   assert.equal(scriptText("ALTER X;", "ALTER Y;\n\nGO"), "ALTER X;\n\n-- Rollback:\n-- ALTER Y;\n--\n-- GO")
 })
 
-test("a decision's row as a block (phase 5m): verdict, found, costs, record, sources", () => {
-  const d: Decision = {
-    decision: "row-versioning",
-    checkId: "DEC01",
-    title: "Row versioning (READ COMMITTED SNAPSHOT)",
-    question: "Should this database let readers use row versions instead of waiting for writers?",
-    verdict: "worth-considering",
-    tag: "Worth considering",
-    tone: "amber",
-    sentence: "Writes waited 1 h 10 min for reads.",
-    found: [{ label: "Writes waiting for reads", text: "10 min a day.", window: "last 7 days, kakapo's event session" }],
-    doFirst: [],
-    costs: [{ label: "Version store", text: "0 MB in tempdb now." }],
-    notMeasured: "Cannot be read before it is on.",
-    facts: [],
-    actions: [],
-    thenCheck: "After a few working days: the row says On.",
-    sources: ["Microsoft Learn: Transaction locking and row versioning guide"],
-    recordLine: "Kept off on 2026-11-06: vendor; review by 2027-02-04",
-    reviewDue: true,
-    history: [],
-  }
+test("a card's page as text for the assistant: every block, the Info notes too, then the plan", () => {
+  const card = { title: "Upkeep", question: "Is it looked after?", verdict: "One thing to do." }
+  const findings = [
+    { handover: "Block one", owner: "ClientIT", severity: "High" },
+    { handover: "A note", owner: "Vendor", severity: "Info" },
+    { owner: "Vendor", severity: "Low" }, // sent with no text: left out
+  ] as Finding[]
+  const dashes = `\n\n${"-".repeat(40)}\n\n`
+  const head = "Upkeep\nIs it looked after?\nOne thing to do."
+  assert.equal(cardPageText(card, findings, "The plan"), [head, "Block one", "A note", "The plan"].join(dashes))
+  assert.equal(cardPageText(card, [], undefined), head)
+})
+
+test("a decision's Copy: the block as read, then each record made since, and none the block already carries", () => {
+  const block = "Row versioning (DEC01): Worth considering\n\nDecision\nKept off on 2026-11-06: vendor"
+  const first = { id: 7, handover: "Decided since\nDecide later, on 2026-12-10" }
+  const second = { id: 8, handover: "Decided since\nKept off on 2026-12-10: still the vendor's call" }
+  // Nothing recorded on the page: the block alone. No block (an older answer): nothing to copy.
+  assert.equal(decisionCopyText({ handover: block, history: [] }, []), block)
+  assert.equal(decisionCopyText({ history: [] }, []), "")
+  // Recorded on the page, newest first as the row keeps them: added oldest first.
+  assert.equal(decisionCopyText({ handover: block, history: [] }, [second, first]), [block, first.handover, second.handover].join("\n\n"))
+  // The page was read again: its block carries record 7 now, so only record 8 is "since".
+  const reread = { handover: block, history: [{ id: 7 }] as DecisionRecord[] }
+  assert.equal(decisionCopyText(reread, [second, first]), [block, second.handover].join("\n\n"))
+  assert.equal(decisionCopyText({ ...reread, history: [{ id: 8 }, { id: 7 }] as DecisionRecord[] }, [second, first]), block)
+})
+
+// The Maintenance plan row's words, with the same cases as TestPlanWords in internal/domain/handover_test.go:
+// kakapo says them in the plan's Copy block, the row says them on screen.
+test("the maintenance plan's words (as PlanStatusWord and PlanJobWords in Go)", () => {
+  const statuses: [string, string][] = [
+    ["in-place", "in place"],
+    ["other-job", "in place (another job)"],
+    ["never-ran", "not run yet"],
+    ["missing", "missing"],
+    ["disabled", "disabled"],
+    ["failing", "failing"],
+    ["not-needed", "not needed"],
+    ["optional", "optional"],
+    ["unknown", "not read"],
+    ["overdue", "not run"],
+    ["something-new", "something-new"],
+  ]
+  for (const [status, want] of statuses) assert.equal(planStatusWord(status), want, `status "${status}"`)
   assert.equal(
-    decisionHandoverText(d, ctx),
-    [
-      "Row versioning (READ COMMITTED SNAPSHOT) (DEC01): Worth considering on CLIENTSQL01\\WMS / GraniteTest\nAs of 09:21",
-      "Question\nShould this database let readers use row versions instead of waiting for writers?",
-      "Verdict\nWrites waited 1 h 10 min for reads.",
-      "What kakapo found\n- Writes waiting for reads: 10 min a day. (last 7 days, kakapo's event session)",
-      "What it costs\n- Version store: 0 MB in tempdb now.\nCannot be read before it is on.",
-      "Decision\nKept off on 2026-11-06: vendor; review by 2027-02-04 (review due)",
-      "Then check\nAfter a few working days: the row says On.",
-      "Sources\nMicrosoft Learn: Transaction locking and row versioning guide",
-      "From kakapo build 2026.11.03-abc123",
-    ].join("\n\n"),
+    planJobWords({ job: "kakapo: Shop full backup", schedule: "daily 22:00", lastRun: "2026-11-03 22:00", lastOutcome: "succeeded", lastDuration: "4 min", nextRun: "2026-11-04 22:00" }),
+    "kakapo: Shop full backup, daily 22:00; last run 2026-11-03 22:00 (succeeded, 4 min); next 2026-11-04 22:00",
   )
+  assert.equal(planJobWords({ job: "Nightly", lastRun: "2026-11-03 01:00", lastOutcome: "failed" }), "Nightly; last run 2026-11-03 01:00 (failed)")
+  assert.equal(planJobWords({ job: "Nightly", lastRun: "2026-11-03 01:00" }), "Nightly; last run 2026-11-03 01:00")
+  assert.equal(planJobWords({ job: "Nightly", schedule: "Sunday 01:00" }), "Nightly, Sunday 01:00; not run yet")
 })
 
 test("the finding's object is shown unless it repeats the database or server (as HandoverObject in Go)", () => {

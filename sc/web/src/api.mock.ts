@@ -2546,8 +2546,9 @@ const featureMocks: FeatureMock[] = [
 // (docs/architecture-review-2026-12-09.md, 5.2): an apply without one is 400 before anything runs.
 const fixRoute = /\/fixes\/[^/]+\/(preview|apply)$/
 
-// kakapo writes every finding's Copy block (Finding.handover); the fixtures carry none, so every finding in
-// a mock answer gets a placeholder that says so. It is not the real wording: that is Go's alone.
+// kakapo writes every Copy block (a finding's, a decision row's, the maintenance plan's); the fixtures carry
+// none, so each of those in a mock answer gets a placeholder that says so. It is not the real wording: that
+// is Go's alone.
 function withMockHandover<T>(answer: T): T {
   const visit = (v: unknown) => {
     if (Array.isArray(v)) return v.forEach(visit)
@@ -2555,6 +2556,13 @@ function withMockHandover<T>(answer: T): T {
     const o = v as Record<string, unknown>
     if (typeof o.checkId === "string" && typeof o.finding === "string" && typeof o.severity === "string") {
       o.handover = `${String(o.title)} (${o.checkId})\n\nMock data: kakapo writes the real Copy block.`
+    } else if (typeof o.decision === "string" && typeof o.tag === "string" && typeof o.sentence === "string") {
+      o.handover = `${String(o.title)} (${String(o.checkId)}): ${o.tag}\n\nMock data: kakapo writes the real Copy block.`
+    } else if (Array.isArray(o.pieces) && typeof o.order === "string") {
+      o.handover = "Maintenance plan\n\nMock data: kakapo writes the real Copy block."
+    } else if (Array.isArray(o.cards) && Array.isArray(o.decisions) && typeof o.checkedAt === "string") {
+      // The database page as text, for the assistant.
+      o.handover = "Database overview\n\nMock data: kakapo writes the real text of the page."
     }
     Object.values(o).forEach(visit)
   }

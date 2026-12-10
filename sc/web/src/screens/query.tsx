@@ -19,9 +19,9 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useServers } from "@/hooks/use-servers"
-import { useBuildVersion } from "@/lib/build-version"
 import { cardPath, databasePagePath, instancePath } from "@/lib/paths"
 import { useCopy } from "@/lib/use-copy"
+import { usePageText } from "@/lib/assistant"
 
 // "/instances/:id/databases/:db/queries/:hash" (docs/phase4c-contract.md, part 1; phase5j-contract.md):
 // one costly query of a QRY01 finding, read live. First whether it still needs attention (the plan in
@@ -73,15 +73,15 @@ function QueryPage({ serverId, database, hash }: { serverId: number; database: s
   const [fixing, setFixing] = useState<QueryAction | null>(null)
   // Phase 4f: the dialog was closed while its long fix (an index, statistics) still runs.
   const [stillRunning, setStillRunning] = useState<string | null>(null)
-  const version = useBuildVersion()
   const { status, fallback, copy, dismiss } = useCopy()
+  usePageText("Query", q.detail?.handover)
 
   const server = load.kind === "ready" ? load.value.find((s) => s.id === serverId) : undefined
   if (load.kind === "ready" && !server) return <NotFound what="This instance is not registered (any more)." />
   if (!q.detail && (q.status === 404 || q.status === 400) && q.error) return <NotFound what={q.error} />
 
   const d = q.detail
-  const handover = d ? `${d.handover}${version ? `\n\nFrom kakapo build ${version}` : ""}` : ""
+  const handover = d?.handover ?? ""
 
   return (
     <PageShell>

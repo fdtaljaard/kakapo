@@ -22,7 +22,7 @@ import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useServers } from "@/hooks/use-servers"
-import { useBuildVersion } from "@/lib/build-version"
+import { usePageText } from "@/lib/assistant"
 import { cardPath, databasePagePath, instancePath } from "@/lib/paths"
 import { useCopy } from "@/lib/use-copy"
 import { cn } from "@/lib/utils"
@@ -84,10 +84,10 @@ function TuningPage({ serverId, database }: { serverId: number; database: string
   const change = search.get("change") ?? ""
   const hours = search.get("hours") ?? "08-17"
   const t = useTuningReport(serverId, database, days, change, hours)
+  usePageText("Tuning report", t.report?.handover)
   const [fixing, setFixing] = useState<QueryAction | null>(null)
   const [stillRunning, setStillRunning] = useState<string | null>(null)
   const [recording, setRecording] = useState(false)
-  const version = useBuildVersion()
   const { status, fallback, copy, dismiss } = useCopy()
 
   const server = load.kind === "ready" ? load.value.find((s) => s.id === serverId) : undefined
@@ -100,7 +100,7 @@ function TuningPage({ serverId, database }: { serverId: number; database: string
     else next.set(name, value)
     setSearch(next)
   }
-  const handover = r ? `${r.handover}${version ? `\n\nFrom kakapo build ${version}` : ""}` : ""
+  const handover = r?.handover ?? ""
   const changeNotInWindow = !r && t.status === 404 && change !== "" && change !== "none"
 
   return (

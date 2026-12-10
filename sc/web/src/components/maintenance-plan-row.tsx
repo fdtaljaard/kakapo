@@ -5,22 +5,22 @@ import { CopyFallback } from "@/components/statement-block"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
-import type { HandoverContext } from "@/lib/handover"
+import { planJobWords, planStatusWord } from "@/lib/plan-words"
 import { useCopy } from "@/lib/use-copy"
 
-// The status word of a line and its colour: green when the piece runs, amber when it needs doing, red when it
-// fails, quiet when nothing is asked.
-const statusWords: Record<PlanStatus, { word: string; tone: string }> = {
-  "in-place": { word: "in place", tone: "text-emerald-600 dark:text-emerald-400" },
-  "other-job": { word: "in place (another job)", tone: "text-emerald-600 dark:text-emerald-400" },
-  "never-ran": { word: "not run yet", tone: "text-sky-600 dark:text-sky-400" },
-  missing: { word: "missing", tone: "text-amber-600 dark:text-amber-400" },
-  disabled: { word: "disabled", tone: "text-amber-600 dark:text-amber-400" },
-  failing: { word: "failing", tone: "text-destructive" },
-  "not-needed": { word: "not needed", tone: "text-muted-foreground" },
-  optional: { word: "optional", tone: "text-muted-foreground" },
-  unknown: { word: "not read", tone: "text-muted-foreground" },
-  overdue: { word: "not run", tone: "text-destructive" },
+// The colour of a line's status word: green when the piece runs, amber when it needs doing, red when it
+// fails, quiet when nothing is asked. The word itself is in lib/plan-words.ts.
+const statusTones: Record<PlanStatus, string> = {
+  "in-place": "text-emerald-600 dark:text-emerald-400",
+  "other-job": "text-emerald-600 dark:text-emerald-400",
+  "never-ran": "text-sky-600 dark:text-sky-400",
+  missing: "text-amber-600 dark:text-amber-400",
+  disabled: "text-amber-600 dark:text-amber-400",
+  failing: "text-destructive",
+  "not-needed": "text-muted-foreground",
+  optional: "text-muted-foreground",
+  unknown: "text-muted-foreground",
+  overdue: "text-destructive",
 }
 
 // Phase 5p: on SQL Server Express the plan is one procedure kakapo installs, so the row's one button says so.
@@ -31,18 +31,16 @@ export const installOlaFixId = "install-ola-index"
 // The Upkeep card's Maintenance plan row (docs/phase5b-contract.md): one line per piece of regular maintenance
 // with its status word in colour, the job and its last and next run, and Create where kakapo can make it (the
 // piece's own fix, with the options that fit the plan's times); "Set up the maintenance plan" when anything is
-// missing (the composite fix); "Copy for IT", the whole plan as a table with its sources; and a "Why these
-// times" fold.
+// missing (the composite fix); "Copy for IT", the whole plan as a table with its sources, as kakapo wrote it
+// (MaintenancePlan.handover); and a "Why these times" fold.
 export function MaintenancePlanRow({
   plan,
   fixes,
-  context,
   onCreate,
   onSetUp,
 }: {
   plan?: MaintenancePlan
   fixes?: Fix[]
-  context: HandoverContext
   onCreate: (piece: PlanPiece) => void
   onSetUp: (fix: Fix) => void
 }) {
@@ -73,10 +71,12 @@ export function MaintenancePlanRow({
               {setUp.id === installProcFixId ? "Install the maintenance procedure" : "Set up the maintenance plan"}
             </Button>
           )}
-          <Button variant="outline" size="sm" onClick={() => copy(planHandover(plan, context))}>
-            {status === "copied" ? <Check /> : <Copy />}
-            {status === "copied" ? "Copied" : "Copy for IT"}
-          </Button>
+          {plan.handover && (
+            <Button variant="outline" size="sm" onClick={() => copy(plan.handover ?? "")}>
+              {status === "copied" ? <Check /> : <Copy />}
+              {status === "copied" ? "Copied" : "Copy for IT"}
+            </Button>
+          )}
         </div>
         {fallback && <CopyFallback text={fallback} onClose={dismiss} />}
         <Collapsible>
@@ -106,17 +106,17 @@ export function MaintenancePlanRow({
 }
 
 function PieceLine({ piece: p, onCreate }: { piece: PlanPiece; onCreate: () => void }) {
-  const st = statusWords[p.status] ?? { word: p.status, tone: "text-muted-foreground" }
+  const tone = statusTones[p.status] ?? "text-muted-foreground"
   const creatable = !!p.fixId && (p.status === "missing" || p.status === "disabled" || p.status === "optional")
   return (
     <li className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2">
       <div className="grid min-w-0 flex-1 gap-0.5">
         <div className="flex flex-wrap items-baseline gap-x-2">
           <span className="font-medium break-words">{p.title}</span>
-          <span className={`text-sm font-medium ${st.tone}`}>{st.word}</span>
+          <span className={`text-sm font-medium ${tone}`}>{planStatusWord(p.status)}</span>
           <span className="text-xs text-muted-foreground break-words">kakapo proposes {p.cadence}</span>
         </div>
-        {p.job && <p className="text-sm break-words">{jobWords(p)}</p>}
+        {p.job && <p className="text-sm break-words">{planJobWords(p)}</p>}
         {p.note && <p className="text-xs text-muted-foreground break-words">{p.note}</p>}
       </div>
       {creatable && (
@@ -128,19 +128,6 @@ function PieceLine({ piece: p, onCreate }: { piece: PlanPiece; onCreate: () => v
   )
 }
 
-// "kakapo: Shop full backup, daily 22:00; last run 2026-11-03 22:00 (succeeded, 4 min); next 2026-11-04 22:00".
-function jobWords(p: PlanPiece): string {
-  const parts = [`${p.job}${p.schedule ? `, ${p.schedule}` : ""}`]
-  if (p.lastRun) {
-    const how = [p.lastOutcome, p.lastDuration].filter(Boolean).join(", ")
-    parts.push(`last run ${p.lastRun}${how ? ` (${how})` : ""}`)
-  } else {
-    parts.push("not run yet")
-  }
-  if (p.nextRun) parts.push(`next ${p.nextRun}`)
-  return parts.join("; ")
-}
-
 // The sources once per kind of piece (the archive lines share one).
 function sourcesOf(plan: MaintenancePlan): PlanPiece[] {
   const seen = new Set<string>()
@@ -149,34 +136,4 @@ function sourcesOf(plan: MaintenancePlan): PlanPiece[] {
     seen.add(p.id)
     return true
   })
-}
-
-// The hand-over block of the whole plan for the client's IT: where it was read, the plan as a table (piece,
-// status, what kakapo proposes, the job and its runs), why these times, and the sources.
-function planHandover(plan: MaintenancePlan, ctx: HandoverContext): string {
-  const where = [ctx.server, ctx.database].filter(Boolean).join(" / ")
-  const head = [`Maintenance plan${where ? ` for ${where}` : ""}`]
-  if (ctx.asOf) head.push(`As of ${ctx.asOf}`)
-  const rows = plan.pieces.map((p) => [
-    p.title,
-    statusWords[p.status]?.word ?? p.status,
-    p.cadence,
-    p.job ? jobWords(p) : (p.note ?? ""),
-  ])
-  const header = ["Piece", "Status", "Proposed", "Job, or why not"]
-  const widths = [0, 1, 2].map((i) => Math.max(header[i].length, ...rows.map((r) => r[i].length)))
-  const line = (cells: string[]) => [...cells.slice(0, 3).map((c, i) => c.padEnd(widths[i])), cells[3]].join(" | ").trimEnd()
-  const rule = [...widths.map((w) => "-".repeat(w)), "-".repeat(header[3].length)].join("-|-")
-  const table = [line(header), rule, ...rows.map(line)]
-  const sources = sourcesOf(plan).map((p) => `- ${p.title} (${p.cadence}): ${p.source}`)
-  return [
-    head.join("\n"),
-    plan.note ?? "",
-    table.join("\n"),
-    `Why these times\n${plan.order}`,
-    `Sources\n${sources.join("\n")}`,
-    ctx.version ? `From kakapo build ${ctx.version}` : "",
-  ]
-    .filter(Boolean)
-    .join("\n\n")
 }

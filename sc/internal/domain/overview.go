@@ -164,6 +164,8 @@ type Overview struct {
 	// nil when the Upkeep read failed or the database is not online.
 	MaintenancePlan *PlanStatus `json:"maintenancePlan,omitempty"`
 	CheckedAt       time.Time   `json:"checkedAt"`
+	// Handover is the page as text (overviewHandover): what the page hands the assistant.
+	Handover string `json:"handover,omitempty"`
 }
 
 // UptimeDays is the time since start in days, to one decimal.
