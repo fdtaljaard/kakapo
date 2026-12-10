@@ -1,0 +1,33 @@
+# Every push and pull request runs sc/check.ps1: the frontend's lint, test, types and build, then the Go
+# build, vet and tests. The checks themselves live in that script, so a developer runs the same thing.
+# No live test runs here: those need a SQL Server (SQLMONITOR_TEST_HOST), which this workflow never sets.
+name: check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    # Windows: kakapo is a Windows program (Credential Manager, the DuckDB driver built with MinGW gcc,
+    # which this runner image has on its PATH).
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: sc/go.mod
+          cache-dependency-path: sc/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: sc/web/package-lock.json
+      - name: Run every check
+        shell: powershell
+        run: ./sc/check.ps1
