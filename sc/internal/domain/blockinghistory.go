@@ -1041,7 +1041,7 @@ func blkBehind(n int) string {
 }
 
 func blk01Finding(l BlockingLeader, days int, offset time.Duration, rcsi bool) Finding {
-	chk, _ := CheckByID("BLK01")
+	chk := mustCheck("BLK01")
 	clause, doThis := blk01Kind(l, rcsi)
 	on := l.Object
 	if on == "" {
@@ -1114,7 +1114,7 @@ func blk01Finding(l BlockingLeader, days int, offset time.Duration, rcsi bool) F
 	}
 	return Finding{
 		CheckID: chk.ID, Title: chk.Title, Severity: blk01Severity(l), Owner: blk01Owner(l), When: WhenDecideFirst, Effort: EffortModerate,
-		Object: object, Finding: finding, Why: wrk01Why[waitLOCK], DoThis: doThis, ThenCheck: chk.ThenCheck,
+		Object: object, Finding: finding, Why: chk.Why, DoThis: doThis, ThenCheck: chk.ThenCheck,
 		Evidence: left(strings.Join(ev, ". ")+".", 4000), Clock: ClockWindow,
 	}
 }

@@ -119,17 +119,20 @@ const (
 	gap25Hours = 1500
 )
 
-// Texts from the scan (01-QuickScan.sql sections 2 and 5), verbatim.
+// The ages the scan judges by: a log backup older than a day (BAK02), a good CHECKDB older than two
+// weeks (BAK03).
 const (
-	bak01Why      = "Without a recent backup, a disk failure, corruption or a mistake can mean permanent data loss."
+	logBackupMaxHours = 24
+	checkDbMaxDays    = 14
+)
+
+// Texts from the scan (01-QuickScan.sql sections 2 and 5), verbatim. Each check's "why" is in its record
+// (knowledge_backups.go).
+const (
 	bak01Do       = "Schedule daily full backups (or weekly full plus daily differential), keep copies off this server, and test a restore regularly. If another tool takes backups (e.g. VM snapshots), confirm it is SQL-aware and restores are tested."
-	bak02Why      = "In FULL recovery the log keeps growing until it is backed up. It can fill the disk and stop the database, and it limits how recent a restore can be."
 	bak02Do       = "Back up the log every 15 minutes, or switch to SIMPLE recovery if a restore to the last full backup is enough. A full backup must exist first, or the log backup job fails."
-	bak03Why      = "CHECKDB finds corruption early, while good backups still exist to recover from. Unnoticed corruption ends up in the backups too."
 	bak03Do       = "Schedule DBCC CHECKDB weekly outside peak hours (on very large databases: WITH PHYSICAL_ONLY weekly and a full check monthly). Ola Hallengren's free maintenance solution is a common way to set this up."
-	bak04Why      = "This is a sign of corruption, usually caused by storage. It can spread and lead to data loss."
 	bak04Do       = "Escalate to a DBA today: run DBCC CHECKDB on this database in a quiet period, ask the infrastructure team to check storage health, and confirm good backups exist. If it was already fixed, the DBA can clear the old rows from msdb.dbo.suspect_pages."
-	bak05Why      = "If the disk fails or someone deletes the wrong rows, everything entered since the last backup is gone. This is the number to agree with the client."
 	bak05DoSimple = "If that is more than the business accepts: switch to FULL recovery and back up the log every 15 minutes (the window then becomes 15 minutes), or at least add a differential backup at midday."
 	bak05DoFull   = "Log backups every 15 minutes close this gap. If they are already scheduled, check that the job runs (MNT02)."
 	bak05Lost7    = "No backup of any kind in the last 7 days: everything since the last backup would be lost."
@@ -139,13 +142,10 @@ const (
 	procCoversFullDo = "kakapo's maintenance procedure serves this database and takes its full backup daily at %s: check the scheduled task calls it (the Upkeep card shows its last call and any failure)."
 	procCoversLogDo  = "kakapo's maintenance procedure serves this database and takes its log backup every %d minutes once a full backup exists: check the scheduled task calls it (the Upkeep card shows its last call and any failure)."
 	procInTheWay     = "A procedure named master.dbo.kakapo_Maintenance exists that kakapo did not create, so kakapo cannot install its maintenance procedure."
-	dbc08Why         = "A restore can only go back to the last full or differential backup; everything since then is lost. Point-in-time restore is not possible."
 	dbc08Do          = "Confirm with the business how much data loss is acceptable (RPO). If it is less than the time between backups, switch to FULL recovery and schedule log backups."
 
 	// BAK06 and DBC12, from docs/phase3f-contract.md items 4 and 5.
-	bak06Why = "A full backup written to NUL is thrown away, but SQL Server still counts it as the base for the next differential backups. Those differentials look fine in the backup history, yet a restore needs the full backup they were based on, and that file does not exist."
-	bak06Do  = "Client IT: find the job or script that backs up to NUL (usually a test of backup speed) and stop it or add COPY_ONLY to it; then take a real full backup now, so the differentials have a base again."
-	dbc12Why = "With delayed durability SQL Server tells the application a transaction is saved before it is written to disk. If SQL Server crashes or the server loses power at that moment, the last orders, picks or receipts are gone although the users were told they were saved."
+	bak06Do = "Client IT: find the job or script that backs up to NUL (usually a test of backup speed) and stop it or add COPY_ONLY to it; then take a real full backup now, so the differentials have a base again."
 
 	checkDbUnknownNote = "Last CHECKDB date is not available on this version (needs SQL Server 2016 SP2 or later)."
 	checkDbNotGiven    = "SQL Server did not report the last CHECKDB date for this database."
@@ -165,18 +165,19 @@ func knowsLastCheckDb(version string) bool {
 // its findings ranked, and what became of each check behind it, in catalogue order.
 func BuildBackupsCard(f BackupFacts, def CardDef) (Card, []Finding, []CheckStatus) {
 	c := Card{ID: def.ID, Title: def.Title, Question: def.Question, Facts: []Fact{}}
-	b := &backupBuild{f: f, findings: []Finding{}, skipped: map[string]string{}}
+	b := &backupBuild{findingBuild: newFindingBuild(def.ID), f: f}
+	b.anyFinding = true
 
 	switch {
 	case f.Error != "":
 		c.Status, c.StatusText, c.Note = StatusGrey, "Could not be read", f.Error
-		b.skipAll(def.ID, f.Error)
-		return c, b.findings, b.checks(def.ID)
+		b.skipAll(f.Error)
+		return c, b.findings, b.checks(nil)
 	case f.State != "ONLINE":
 		note := fmt.Sprintf("%s is %s, not online, so its backups were not checked.", f.Database, f.State)
 		c.Status, c.StatusText, c.Note = StatusGrey, "Could not be read", note
-		b.skipAll(def.ID, note)
-		return c, b.findings, b.checks(def.ID)
+		b.skipAll(note)
+		return c, b.findings, b.checks(nil)
 	}
 
 	msdbNote := ""
@@ -189,14 +190,14 @@ func BuildBackupsCard(f BackupFacts, def CardDef) (Card, []Finding, []CheckStatu
 	} else {
 		msdbNote = "Could not read msdb backup history: " + f.MsdbError
 		for _, id := range []string{"BAK01", "BAK02", "BAK04", "BAK05", "BAK06"} {
-			b.skipped[id] = msdbNote
+			b.skipNow(id, msdbNote)
 		}
 	}
 	b.bak03()
 	b.dbc08()
 	b.dbc12()
 	RankFindings(b.findings)
-	checks := b.checks(def.ID)
+	checks := b.checks(nil)
 
 	if msdbNote != "" {
 		// Without the backup history the card cannot answer its question. The checks that do
@@ -240,62 +241,14 @@ func BuildBackupsCard(f BackupFacts, def CardDef) (Card, []Finding, []CheckStatu
 	return c, b.findings, checks
 }
 
+// backupBuild builds the Backups card's findings. On this card an Info finding marks its check as a
+// finding too (the list shows it as "For information").
 type backupBuild struct {
+	findingBuild
 	f        BackupFacts
-	findings []Finding
-	skipped  map[string]string
 	worst    int  // worst gap in minutes, when a full backup exists
 	hasWorst bool // BAK05 ran
 	checkOld bool // BAK03 fired on an old (not never) CHECKDB
-}
-
-func (b *backupBuild) add(id string, rank int, changeType, effort, finding, why, doThis, evidence string) {
-	b.addFix(id, rank, changeType, effort, finding, why, doThis, evidence, "")
-}
-
-func (b *backupBuild) addFix(id string, rank int, changeType, effort, finding, why, doThis, evidence, fixID string) {
-	chk, _ := CheckByID(id)
-	b.findings = append(b.findings, Finding{
-		CheckID: id, Title: chk.Title, Severity: SeverityFromRank(min(rank, 5)), Owner: chk.Owner,
-		When: WhenFromChangeType(changeType), Effort: effort, Object: b.f.Database,
-		Finding: finding, Why: why, DoThis: doThis, ThenCheck: chk.ThenCheck, Evidence: evidence, FixID: fixID,
-	})
-}
-
-func (b *backupBuild) find(id string) (Finding, bool) {
-	for _, x := range b.findings {
-		if x.CheckID == id {
-			return x, true
-		}
-	}
-	return Finding{}, false
-}
-
-func (b *backupBuild) skipAll(card CardID, note string) {
-	for _, c := range ChecksFor(card) {
-		b.skipped[c.ID] = note
-	}
-}
-
-// checks says what became of each check: skipped with its note, a finding when it found
-// something to act on, passed otherwise (the list tells an Info finding from one to act on).
-func (b *backupBuild) checks(card CardID) []CheckStatus {
-	out := []CheckStatus{}
-	for _, c := range ChecksFor(card) {
-		st := CheckStatus{CheckID: c.ID, Title: c.Title, Status: CheckPassed}
-		if note, ok := b.skipped[c.ID]; ok {
-			st.Status, st.Note = CheckSkipped, note
-		} else {
-			for _, x := range b.findings {
-				// An Info finding is a finding too: the list shows it as "For information".
-				if x.CheckID == c.ID {
-					st.Status = CheckFinding
-				}
-			}
-		}
-		out = append(out, st)
-	}
-	return out
 }
 
 func (b *backupBuild) agNote(text string) string {
@@ -331,16 +284,17 @@ func (b *backupBuild) bak01() {
 	if f.LastRestore != nil {
 		finding = "No backup has been taken here since it was restored on " + f.LastRestore.Format("2 Jan 2006") + "."
 	}
-	b.addFix("BAK01", agBump(rank, f.IsAgMember), "Online", EffortQuickWin,
-		finding, bak01Why, doThis,
+	b.add("BAK01", agBump(rank, f.IsAgMember), "Online", EffortQuickWin, b.f.Database,
+		finding, fromRecord, doThis,
 		"Last full: never. Last differential: "+sqlTimeOr(f.LastDiff, "never")+"."+
 			b.agNote("Database is in an Availability Group: backups may run on another replica."), fixID)
+
 }
 
 // bak02: FULL or BULK_LOGGED recovery without a log backup in the last 24 hours.
 func (b *backupBuild) bak02() {
 	f := b.f
-	if !fullOrBulk(f.RecoveryModel) || (f.LastLog != nil && !f.LastLog.Before(f.ServerNow.Add(-24*time.Hour))) {
+	if !fullOrBulk(f.RecoveryModel) || (f.LastLog != nil && !f.LastLog.Before(f.ServerNow.Add(-logBackupMaxHours*time.Hour))) {
 		return
 	}
 	finding := "Database uses " + f.RecoveryModel + " recovery but its log has never been backed up."
@@ -370,8 +324,9 @@ func (b *backupBuild) bak02() {
 			alt = FixRecoveryModel
 		}
 	}
-	b.addFix("BAK02", agBump(2, f.IsAgMember), "Online", EffortQuickWin, finding, bak02Why, doThis,
+	b.add("BAK02", agBump(2, f.IsAgMember), "Online", EffortQuickWin, b.f.Database, finding, fromRecord, doThis,
 		"Log file size: "+size+" MB."+b.agNote("Database is in an Availability Group: log backups may run on another replica."), fixID)
+
 	x := &b.findings[len(b.findings)-1]
 	x.AltFixID = alt
 	// kakapo can fix it itself, so it is ours; when the login is refused every way out, it stays a
@@ -429,7 +384,7 @@ func (f BackupFacts) offersSimpleSwitch() bool {
 func (b *backupBuild) bak05() {
 	f := b.f
 	if f.LastFull == nil {
-		b.skipped["BAK05"] = "Not judged: no full backup yet (BAK01)."
+		b.skipNow("BAK05", "Not judged: no full backup yet (BAK01).")
 		return
 	}
 	w := WorstGapMinutes(f)
@@ -470,21 +425,21 @@ func (b *backupBuild) bak05() {
 	evidence := fmt.Sprintf("Backups in the last 7 days: %d full, %d differential, %d log. Last full %s, last log %s. Recovery model %s.",
 		f.Fulls7, f.Diffs7, f.Logs7, sqlTimeOr(f.LastFull, "never"), sqlTimeOr(f.LastLog, "never"), f.RecoveryModel) +
 		b.agNote("Availability Group: backups may run on another replica.")
-	b.addFix("BAK05", rank, changeType, effort, finding, bak05Why, doThis, evidence, fixID)
+	b.add("BAK05", rank, changeType, effort, b.f.Database, finding, fromRecord, doThis, evidence, fixID)
 }
 
 // bak03: last good CHECKDB never, or more than 14 days ago; skipped when this version does not know.
 func (b *backupBuild) bak03() {
 	f := b.f
 	if f.LastGoodCheckDb == nil {
-		b.skipped["BAK03"] = checkDbUnknownNote
+		b.skipNow("BAK03", checkDbUnknownNote)
 		if knowsLastCheckDb(f.EngineVersion) {
-			b.skipped["BAK03"] = checkDbNotGiven
+			b.skipNow("BAK03", checkDbNotGiven)
 		}
 		return
 	}
 	last := *f.LastGoodCheckDb
-	if !last.Before(f.ServerNow.AddDate(0, 0, -14)) {
+	if !last.Before(f.ServerNow.AddDate(0, 0, -checkDbMaxDays)) {
 		return
 	}
 	rank, finding, when := 3, "", ""
@@ -499,8 +454,9 @@ func (b *backupBuild) bak03() {
 	if f.offersCheckdbJob() {
 		fixID = FixCheckdbJob
 	}
-	b.addFix("BAK03", agBump(rank, f.IsAgMember), "Online", EffortQuickWin, finding, bak03Why, bak03Do,
+	b.add("BAK03", agBump(rank, f.IsAgMember), "Online", EffortQuickWin, b.f.Database, finding, fromRecord, bak03Do,
 		"Last good CHECKDB: "+when+"."+b.agNote("Database is in an Availability Group: checks may run on another replica."), fixID)
+
 }
 
 // bak04: suspect pages recorded for this database.
@@ -509,9 +465,10 @@ func (b *backupBuild) bak04() {
 	if f.SuspectPages <= 0 {
 		return
 	}
-	b.addFix("BAK04", 1, "None", EffortNone,
-		fmt.Sprintf("SQL Server has recorded %d damaged (suspect) page(s).", f.SuspectPages), bak04Why, bak04Do,
+	b.add("BAK04", 1, "None", EffortNone, b.f.Database,
+		fmt.Sprintf("SQL Server has recorded %d damaged (suspect) page(s).", f.SuspectPages), fromRecord, bak04Do,
 		"Most recent: "+sqlTimeOr(f.SuspectLast, "unknown")+".", f.suspectPagesFixID())
+
 }
 
 // dbc08: SIMPLE recovery.
@@ -519,8 +476,9 @@ func (b *backupBuild) dbc08() {
 	if b.f.RecoveryModel != "SIMPLE" {
 		return
 	}
-	b.addFix("DBC08", 5, "Planned", EffortModerate, "Database uses the SIMPLE recovery model.", dbc08Why, dbc08Do,
+	b.add("DBC08", 5, "Planned", EffortModerate, b.f.Database, "Database uses the SIMPLE recovery model.", fromRecord, dbc08Do,
 		"recovery_model = SIMPLE", FixRecoveryModel)
+
 }
 
 // bak06: full backups written to NUL in the last 30 days. Every differential based on one cannot
@@ -542,12 +500,10 @@ func (b *backupBuild) bak06() {
 	if f.LastRealFull != nil && f.LastRealFull.After(last) {
 		lost = "the differentials taken between it and the next real full backup cannot be restored."
 	}
-	b.add("BAK06", 2, "Online", EffortQuickWin,
-		fmt.Sprintf("%d full backup(s) in the last 30 days were written to NUL (thrown away), the last on %s: %s",
-			len(f.NulFulls), sqlTime(last), lost),
-		bak06Why, bak06Do,
-		fmt.Sprintf("Full backups to NUL in 30 days: %d, the last %s. Last real full backup: %s. Differentials based on a NUL full are left out of the worst-case data loss (BAK05).",
-			len(f.NulFulls), sqlTime(last), sqlTimeOr(f.LastRealFull, "none")))
+	b.add("BAK06", 2, "Online", EffortQuickWin, b.f.Database, fmt.Sprintf("%d full backup(s) in the last 30 days were written to NUL (thrown away), the last on %s: %s",
+		len(f.NulFulls), sqlTime(last), lost), fromRecord, bak06Do, fmt.Sprintf("Full backups to NUL in 30 days: %d, the last %s. Last real full backup: %s. Differentials based on a NUL full are left out of the worst-case data loss (BAK05).",
+		len(f.NulFulls), sqlTime(last), sqlTimeOr(f.LastRealFull, "none")), "")
+
 }
 
 // dbc12: delayed durability allowed (Low) or forced (Medium). A data-safety fact, so it is on the
@@ -555,7 +511,7 @@ func (b *backupBuild) bak06() {
 func (b *backupBuild) dbc12() {
 	f := b.f
 	if f.DurabilityError != "" {
-		b.skipped["DBC12"] = "Could not read the delayed durability setting: " + f.DurabilityError
+		b.skipNow("DBC12", "Could not read the delayed durability setting: "+f.DurabilityError)
 		return
 	}
 	rank := 0
@@ -567,11 +523,8 @@ func (b *backupBuild) dbc12() {
 	default:
 		return
 	}
-	b.add("DBC12", rank, "Online", EffortQuickWin,
-		fmt.Sprintf("%s has delayed durability %s: a committed transaction can be lost if SQL Server crashes.", f.Database, f.DelayedDurability),
-		dbc12Why,
-		"Us: unless the vendor asked for it, run ALTER DATABASE "+QuoteName(f.Database)+" SET DELAYED_DURABILITY = DISABLED; (online, takes effect at once).",
-		"delayed_durability = "+f.DelayedDurability)
+	b.add("DBC12", rank, "Online", EffortQuickWin, b.f.Database, fmt.Sprintf("%s has delayed durability %s: a committed transaction can be lost if SQL Server crashes.", f.Database, f.DelayedDurability), fromRecord, "Us: unless the vendor asked for it, run ALTER DATABASE "+QuoteName(f.Database)+" SET DELAYED_DURABILITY = DISABLED; (online, takes effect at once).", "delayed_durability = "+f.DelayedDurability, "")
+
 }
 
 // facts are the four lines on the card.

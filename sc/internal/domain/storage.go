@@ -357,22 +357,15 @@ func volumesOf(files []StorageFile) []volume {
 // Texts from the scan (01-QuickScan.sql sections 3 and 4, STO08, TMP03) and
 // PerformanceTriage.sql (IDX01, IDX07, IDX13), verbatim. IDX10 is kakapo's own.
 const (
-	sto01Why       = "When a disk fills up, databases cannot grow, transactions and backups fail, and applications stop working."
 	sto01Do        = "Free up or add space with the infrastructure team. Look for old backup files, oversized log files (STO07) and files that could move to another volume."
-	sto02Why       = "Percentage growth gets bigger as the file grows, so each growth takes longer and pauses activity. On log files it also creates too many VLFs (STO08)."
 	sto03WhyOff    = "Once the file is full, inserts and updates fail. Fine only if it is deliberate and space is monitored."
 	sto03WhySmall  = "Many tiny growths fragment the file, create too many VLFs on log files, and each growth briefly pauses writes."
 	sto03WhyFull   = "Once the file is full, inserts and updates fail."
-	sto04Why       = "When the file reaches its maximum size it cannot grow, and inserts and updates start failing."
 	sto04DoExp     = "Archive or purge old data, or plan an upgrade to Standard edition."
 	sto05Finding   = "Database files are on the system drive (C:)."
-	sto05Why       = "C: holds Windows. If a database fills it, the whole server can become unstable. It is usually also the smallest and slowest disk."
 	sto05Do        = "Move the files to a dedicated data or log volume in a maintenance window (ALTER DATABASE ... MODIFY FILE, take the database offline, move the files, bring it online). For TempDB, change the path and restart SQL Server."
 	sto06Finding   = "The data and log files are on the same volume."
-	sto06Why       = "Data files do random reads and writes while the log needs fast sequential writes, so on one disk they compete. Matters less on modern SAN or SSD storage."
 	sto06Do        = "Low priority unless WRITELOG waits (WRK01) or log write latency (STO09) are high. When storage is next reviewed, place log files on a separate fast volume."
-	sto07Why       = "An oversized log usually means log space is not being reused: missing log backups, a transaction left open, or replication falling behind. It wastes disk and slows restores."
-	sto08Why       = "A log in many small pieces slows down database startup, restores, log backups and replication. It comes from many small autogrowths."
 	sto08Do        = "In a quiet period: take a log backup, shrink the log file (DBCC SHRINKFILE), grow it back to the size it needs in one or a few large steps, and set a fixed autogrowth (STO02/STO03)."
 	sto09WhyData   = "Every time a query needs data that is not in memory, it waits this long. Healthy storage is usually under 10 ms; above 20 ms users notice."
 	sto09WhyLog    = "Every transaction commit waits for the log write. Healthy is under 5 ms; slow log writes make every insert and update slower."
@@ -381,26 +374,18 @@ const (
 	sto09WhyTempdb = "Every database on the server shares TempDB: its sorts, hash joins, spills, temporary tables and row versions all wait for this disk."
 	sto09Lead      = "Send this to the infrastructure/storage team. These are averages since the last restart; peaks are worse."
 	sto09Also      = "Also check memory (INS02/INS03) and missing indexes (WRK03): less reading means less waiting."
-	tmp01Why       = "With too few files, sessions that create temp tables or sort data queue for the same internal allocation pages (PAGELATCH waits), which slows everyone down under load."
 	tmp02Finding   = "TempDB data files are not all the same size and growth."
-	tmp02Why       = "SQL Server spreads work across TempDB files by free space. If one file is bigger it gets most of the work, which defeats the point of having several files."
 	tmp02Do        = "Apply \"Set up the TempDB files\": it grows the smaller files to the size of the largest and gives every file the same fixed growth, online and at once. Shrinking a larger file is best done by hand in a restart window."
-	tmp03Why       = "When TempDB is full, every query that sorts, hashes or uses a temp table fails, in every database on the server."
 	tmp03Do        = "Find what is using it right now (sys.dm_db_session_space_usage shows the pages per session: a runaway report, a huge sort, or a session holding a temp table) and deal with that query. If this is its normal size, pre-size TempDB larger in a maintenance window and make sure it can grow."
-	idx01Why       = "The biggest tables in this database, with the space their data and their other indexes take."
-	idx06Why       = "Without a clustered index, an updated row that no longer fits is moved and leaves a forwarding pointer behind, so reads get slower over time, and the space of deleted rows is not always reused."
 	idx06WhyNone   = " With no other index either, every query on it reads the whole table."
 	idx06Do        = "Add a clustered index in a maintenance window (it rewrites the whole table and needs about its size free in the data files). Choose the key with the application's owner: usually the primary key or an ever-increasing ID column."
 	idx07WhyFile   = "Usually a copy of a bigger database, or data that was deleted. The empty space costs disk and backup storage at every copy."
 	idx07WhyLog    = "The log is not being emptied, usually because of missing log backups or a transaction left open (ACT02). It keeps growing until the disk is full."
-	idx10Why       = "Tables that only grow slow every backup, every integrity check and every query that reads them, and fill the disk."
 	idx10Do        = "Agree a retention period with the application's owner (how many months must stay) and have old rows deleted in batches in a quiet hour, or archived; then a scheduled cleanup keeps it that way. Never delete without the owner's say-so."
-	idx13Why       = "When the identity reaches the end of its range, every insert into this table fails with an arithmetic overflow error. There is no warning before it happens."
 	idx13DoHigh    = "Plan the change to bigint now (the column, every foreign key that references it, and the code that holds the value). Deleting old rows (IDX10) does not reset the identity."
 	idx13DoLow     = "Plan a change to bigint with the next major maintenance. If the table is purged regularly and the old values are never referenced, a DBCC CHECKIDENT reseed is an alternative: decide first."
 
 	// STO11 and STO12, from the contract's addendum.
-	sto11Why      = "When the log is full and can neither be reused nor grow, every insert, update and delete in this database fails with error 9002 until it is."
 	sto11DoNoGrow = "Free space on %s or raise the file's growth or maximum size."
 
 	// From docs/phase3f-contract.md items 17, 18 and 20.
@@ -408,7 +393,6 @@ const (
 	tmp03NormSize  = " If this is its normal size, pre-size TempDB larger in a maintenance window and make sure it can grow."
 	tmp03DoUser    = "Mostly temp tables: the sessions holding the most pages are in the evidence. Find what they run (a report, an import, a session that keeps temp tables open) and have it finish or clean up." + tmp03NormSize
 	tmp03DoIntern  = "Mostly sorts, hashes and spools of queries that spill to TempDB: tune the costliest queries (QRY01 on the Performance card), usually by updating statistics first (MNT04)." + tmp03NormSize
-	sto12Why       = "When the disk fills, the database cannot grow, transactions and backups fail, and the application stops."
 	sto12Do        = "Free or add space with the infrastructure team before then, and find what is growing: the log (STO07, STO11), tables that only grow (IDX10) or backup files on the same drive."
 	sto12NeedsPair = "Needs samples a day or more apart"
 
@@ -425,18 +409,18 @@ const (
 // are none.
 func BuildStorageCard(f StorageFacts, def CardDef, lastRoom *CheckdbRoom, trend *DiskTrend) (Card, []Finding, []CheckStatus) {
 	c := Card{ID: def.ID, Title: def.Title, Question: def.Question, Facts: []Fact{}}
-	b := &storageBuild{f: f, trend: trend, findings: []Finding{}, skipped: map[string]string{}}
+	b := &storageBuild{findingBuild: newFindingBuild(def.ID), f: f, trend: trend}
 
 	switch {
 	case f.Error != "":
 		c.Status, c.StatusText, c.Note = StatusGrey, "Could not be read", f.Error
-		b.skipAll(def.ID, f.Error)
-		return c, b.findings, b.checks(def.ID, nil)
+		b.skipAll(f.Error)
+		return c, b.findings, b.checks(nil)
 	case f.State != "ONLINE":
 		note := fmt.Sprintf("%s is %s, not online, so its storage was not checked.", f.Database, f.State)
 		c.Status, c.StatusText, c.Note = StatusGrey, "Could not be read", note
-		b.skipAll(def.ID, note)
-		return c, b.findings, b.checks(def.ID, nil)
+		b.skipAll(note)
+		return c, b.findings, b.checks(nil)
 	}
 
 	greyNote, filesNote, volNote := "", "", ""
@@ -453,12 +437,12 @@ func BuildStorageCard(f StorageFacts, def CardDef, lastRoom *CheckdbRoom, trend 
 
 	if filesNote != "" {
 		for _, id := range []string{"STO01", "STO02", "STO03", "STO04", "STO05", "STO06", "STO07", "STO09", "STO11", "STO12"} {
-			b.skipped[id] = filesNote
+			b.skipNow(id, filesNote)
 		}
 	} else {
 		if volNote != "" {
 			for _, id := range []string{"STO01", "STO05", "STO06", "STO12"} {
-				b.skipped[id] = volNote
+				b.skipNow(id, volNote)
 			}
 		} else {
 			b.sto01()
@@ -472,7 +456,7 @@ func BuildStorageCard(f StorageFacts, def CardDef, lastRoom *CheckdbRoom, trend 
 		b.sto07()
 		b.sto11()
 		if f.LatencyError != "" {
-			b.skipped["STO09"] = "Could not read file latency (sys.dm_io_virtual_file_stats): " + f.LatencyError
+			b.skipNow("STO09", "Could not read file latency (sys.dm_io_virtual_file_stats): "+f.LatencyError)
 		} else {
 			b.sto09()
 		}
@@ -486,9 +470,9 @@ func BuildStorageCard(f StorageFacts, def CardDef, lastRoom *CheckdbRoom, trend 
 	b.idx07(filesNote)
 	b.idx10()
 	b.idx13()
-	b.skipped["STO10"] = Sto10NotRun
+	b.skipNow("STO10", Sto10NotRun)
 	RankFindings(b.findings)
-	checks := b.checks(def.ID, lastRoom)
+	checks := b.checks(storedRoom(lastRoom))
 
 	if greyNote != "" {
 		// Without the files or the volumes the card cannot answer its question. The checks that
@@ -538,65 +522,33 @@ func BuildStorageCard(f StorageFacts, def CardDef, lastRoom *CheckdbRoom, trend 
 // storageRoomChecks answer the card's question themselves, so the worst of them is the answer line.
 var storageRoomChecks = map[string]bool{"STO01": true, "STO04": true, "STO11": true, "STO12": true}
 
+// storageBuild builds the Storage card's findings.
 type storageBuild struct {
-	f        StorageFacts
-	trend    *DiskTrend
-	findings []Finding
-	skipped  map[string]string
+	findingBuild
+	f     StorageFacts
+	trend *DiskTrend
 }
 
 func (b *storageBuild) add(id string, rank int, changeType, effort, object, finding, why, doThis, evidence string) {
-	chk, _ := CheckByID(id)
-	b.findings = append(b.findings, Finding{
-		CheckID: id, Title: chk.Title, Severity: SeverityFromRank(min(rank, 5)), Owner: chk.Owner,
-		When: WhenFromChangeType(changeType), Effort: effort, Object: object,
-		Finding: finding, Why: why, DoThis: doThis, ThenCheck: chk.ThenCheck, Evidence: evidence,
-	})
+	b.findingBuild.add(id, rank, changeType, effort, object, finding, why, doThis, evidence, "")
 }
 
 // withFix sets the fix the app can apply on the finding just added (docs/phase4d-contract.md).
 func (b *storageBuild) withFix(fixID string) { b.findings[len(b.findings)-1].FixID = fixID }
 
-func (b *storageBuild) all(id string) []Finding {
-	out := []Finding{}
-	for _, x := range b.findings {
-		if x.CheckID == id {
-			out = append(out, x)
+// storedRoom answers for STO10, whose result is the stored room estimate: it follows the last one when
+// there is one and the check did not run on this read.
+func storedRoom(lastRoom *CheckdbRoom) func(CheckStatus) (CheckStatus, bool) {
+	return func(st CheckStatus) (CheckStatus, bool) {
+		if st.CheckID != "STO10" || lastRoom == nil || st.Note != Sto10NotRun {
+			return st, false
 		}
-	}
-	return out
-}
-
-func (b *storageBuild) skipAll(card CardID, note string) {
-	for _, c := range ChecksFor(card) {
-		b.skipped[c.ID] = note
-	}
-}
-
-// checks says what became of each check: skipped with its note, a finding when it found
-// something to act on, passed otherwise. STO10 follows the last stored result when there is one.
-func (b *storageBuild) checks(card CardID, lastRoom *CheckdbRoom) []CheckStatus {
-	out := []CheckStatus{}
-	for _, c := range ChecksFor(card) {
-		st := CheckStatus{CheckID: c.ID, Title: c.Title, Status: CheckPassed}
-		note, skipped := b.skipped[c.ID]
-		switch {
-		case c.ID == "STO10" && lastRoom != nil && note == Sto10NotRun:
-			if lastRoom.Finding.Severity.Actionable() {
-				st.Status = CheckFinding
-			}
-		case skipped:
-			st.Status, st.Note = CheckSkipped, note
-		default:
-			for _, x := range b.findings {
-				if x.CheckID == c.ID && x.Severity.Actionable() {
-					st.Status = CheckFinding
-				}
-			}
+		st.Note = ""
+		if lastRoom.Finding.Severity.Actionable() {
+			st.Status = CheckFinding
 		}
-		out = append(out, st)
+		return st, true
 	}
-	return out
 }
 
 // alterFile is the scan's ALTER DATABASE ... MODIFY FILE statement.
@@ -615,7 +567,7 @@ func (b *storageBuild) sto01() {
 			rank = 2
 		}
 		b.add("STO01", rank, "Online", EffortModerate, v.Name,
-			fmt.Sprintf("Volume %s is %d%% full.", v.Name, int(100-v.freePct())), sto01Why, sto01Do,
+			fmt.Sprintf("Volume %s is %d%% full.", v.Name, int(100-v.freePct())), fromRecord, sto01Do,
 			fmt.Sprintf("Free: %d GB of %d GB.", v.FreeMB/1024, v.TotalMB/1024))
 	}
 }
@@ -654,7 +606,7 @@ func (b *storageBuild) sto02() {
 			doThis += sto02Log2022
 		}
 		b.add("STO02", 3, "Online", EffortQuickWin, x.LogicalName,
-			fmt.Sprintf("File %s (%s) grows by %d%%.", x.LogicalName, strings.ToLower(x.Type), x.Growth), sto02Why,
+			fmt.Sprintf("File %s (%s) grows by %d%%.", x.LogicalName, strings.ToLower(x.Type), x.Growth), fromRecord,
 			doThis, fmt.Sprintf("Current size: %d MB.", x.SizeMB)+b.slowGrowthOf(x))
 		b.withFix(FixAutogrowth)
 	}
@@ -728,7 +680,7 @@ func (b *storageBuild) sto04() {
 			pct = int(float64(x.SizeMB) * 100 / float64(maxMB))
 		}
 		b.add("STO04", 2, "Online", EffortQuickWin, x.LogicalName,
-			fmt.Sprintf("File %s is at %d%% of its maximum size.", x.LogicalName, pct), sto04Why,
+			fmt.Sprintf("File %s is at %d%% of its maximum size.", x.LogicalName, pct), fromRecord,
 			"Raise or remove the limit (check disk space first): "+alterFile(x.Database, x.LogicalName, "MAXSIZE = UNLIMITED"),
 			fmt.Sprintf("Size: %d MB, max: %d MB.", x.SizeMB, maxMB))
 	}
@@ -755,7 +707,7 @@ func (b *storageBuild) sto05() {
 	if len(paths) == 0 {
 		return
 	}
-	b.add("STO05", 3, "Offline", EffortModerate, b.f.Database, sto05Finding, sto05Why, sto05Do,
+	b.add("STO05", 3, "Offline", EffortModerate, b.f.Database, sto05Finding, fromRecord, sto05Do,
 		"Files: "+strings.Join(paths, ", "))
 }
 
@@ -765,7 +717,7 @@ func (b *storageBuild) sto06() {
 	for _, d := range files {
 		for _, l := range files {
 			if d.isData() && l.isLog() && d.Volume != "" && d.Volume == l.Volume {
-				b.add("STO06", 4, "Offline", EffortProject, b.f.Database, sto06Finding, sto06Why, sto06Do,
+				b.add("STO06", 4, "Offline", EffortProject, b.f.Database, sto06Finding, fromRecord, sto06Do,
 					"Databases: "+b.f.Database)
 				return
 			}
@@ -793,7 +745,7 @@ func (b *storageBuild) sto07() {
 		return
 	}
 	b.add("STO07", 3, "Online", EffortModerate, b.f.Database,
-		fmt.Sprintf("The log file (%d MB) is larger than the data (%d MB).", log, data), sto07Why, sto07Do(b.f.LogReuseWait),
+		fmt.Sprintf("The log file (%d MB) is larger than the data (%d MB).", log, data), fromRecord, sto07Do(b.f.LogReuseWait),
 		"Log reuse is waiting on: "+b.f.LogReuseWait)
 }
 
@@ -867,10 +819,10 @@ func (b *storageBuild) sto11() {
 	f := b.f
 	switch {
 	case f.LogSpaceError != "":
-		b.skipped["STO11"] = "Could not read the log space used (sys.dm_db_log_space_usage): " + f.LogSpaceError
+		b.skipNow("STO11", "Could not read the log space used (sys.dm_db_log_space_usage): "+f.LogSpaceError)
 		return
 	case f.LogUsedPct == nil || f.LogSizeMB == nil:
-		b.skipped["STO11"] = "Could not read the log space used (sys.dm_db_log_space_usage)."
+		b.skipNow("STO11", "Could not read the log space used (sys.dm_db_log_space_usage).")
 		return
 	}
 	pct, size := *f.LogUsedPct, *f.LogSizeMB
@@ -913,7 +865,7 @@ func (b *storageBuild) sto11() {
 	if x.Volume != "" {
 		volFree = x.Volume + " " + n0int(x.VolumeFreeMB) + " MB"
 	}
-	b.add("STO11", rank, "Online", EffortQuickWin, f.Database, finding, sto11Why, doThis,
+	b.add("STO11", rank, "Online", EffortQuickWin, f.Database, finding, fromRecord, doThis,
 		fmt.Sprintf("Size: %s MB. Used: %s%% (%s MB). Reuse wait: %s. Growth: %s. Max size: %s. Volume free: %s.",
 			n0int(size), n1(pct), n0(usedMB), f.LogReuseWait, growth, maxSize, volFree))
 }
@@ -923,13 +875,13 @@ func (b *storageBuild) sto08() {
 	f := b.f
 	switch {
 	case f.VLFUnsupported:
-		b.skipped["STO08"] = vlfOldNote
+		b.skipNow("STO08", vlfOldNote)
 		return
 	case f.VLFError != "":
-		b.skipped["STO08"] = "Could not count VLFs for this database: " + f.VLFError
+		b.skipNow("STO08", "Could not count VLFs for this database: "+f.VLFError)
 		return
 	case f.VLFCount == nil:
-		b.skipped["STO08"] = "Could not count VLFs for this database."
+		b.skipNow("STO08", "Could not count VLFs for this database.")
 		return
 	case *f.VLFCount <= 500:
 		return
@@ -939,7 +891,7 @@ func (b *storageBuild) sto08() {
 		rank = 3
 	}
 	b.add("STO08", rank, "Offline", EffortModerate, f.Database,
-		fmt.Sprintf("The transaction log is split into %d virtual log files (VLFs).", *f.VLFCount), sto08Why, sto08Do,
+		fmt.Sprintf("The transaction log is split into %d virtual log files (VLFs).", *f.VLFCount), fromRecord, sto08Do,
 		fmt.Sprintf("VLF count: %d.", *f.VLFCount))
 }
 
@@ -1395,14 +1347,14 @@ func (b *storageBuild) tmp01() {
 	files := b.f.tempdbData()
 	switch {
 	case len(files) == 0:
-		b.skipped["TMP01"] = "Could not read the TempDB files."
+		b.skipNow("TMP01", "Could not read the TempDB files.")
 		return
 	case b.f.CPUCount <= 0:
 		note := "Could not read the number of CPUs (sys.dm_os_sys_info needs VIEW SERVER STATE)."
 		if b.f.CPUError != "" {
 			note = "Could not read the number of CPUs: " + b.f.CPUError
 		}
-		b.skipped["TMP01"] = note
+		b.skipNow("TMP01", note)
 		return
 	}
 	target := min(b.f.sqlCPUs(), 8)
@@ -1436,7 +1388,7 @@ func (b *storageBuild) tmp01() {
 				plural(int64(n), "data file", "data files"), target, n1(pct))
 		}
 	}
-	b.add("TMP01", rank, "Online", EffortQuickWin, "tempdb", finding, tmp01Why,
+	b.add("TMP01", rank, "Online", EffortQuickWin, "tempdb", finding, fromRecord,
 		fmt.Sprintf("Add data files until there are %d, all the same size and growth. Example: ALTER DATABASE tempdb ADD FILE (NAME = N'tempdev%d', FILENAME = N'%stempdb%d.ndf', SIZE = %dMB, FILEGROWTH = 256MB);  No restart needed.",
 			target, n+1, folder, n+1, maxMB),
 		evidence)
@@ -1468,7 +1420,7 @@ const (
 func (b *storageBuild) tmp02() {
 	files := b.f.tempdbData()
 	if len(files) == 0 {
-		b.skipped["TMP02"] = "Could not read the TempDB files."
+		b.skipNow("TMP02", "Could not read the TempDB files.")
 		return
 	}
 	differ := false
@@ -1488,7 +1440,7 @@ func (b *storageBuild) tmp02() {
 	if !differ && !grows {
 		return
 	}
-	rank, finding, why, doThis := 4, tmp02Finding, tmp02Why, tmp02Do
+	rank, finding, why, doThis := 4, tmp02Finding, mustCheck("TMP02").Why, tmp02Do
 	if grows {
 		if g.Count >= 100 {
 			rank = 3
@@ -1497,7 +1449,7 @@ func (b *storageBuild) tmp02() {
 		why, doThis = tmp02GrowWhy, tmp02GrowDo
 		if differ {
 			finding += tmp02BothFinding
-			why += " " + tmp02Why
+			why += " " + mustCheck("TMP02").Why
 			doThis = tmp02BothDo
 		}
 	}
@@ -1601,7 +1553,7 @@ func (b *storageBuild) tmp03() {
 		if b.f.TempdbError != "" {
 			note = "Could not read how full TempDB is: " + b.f.TempdbError
 		}
-		b.skipped["TMP03"] = note
+		b.skipNow("TMP03", note)
 		return
 	}
 	logPct := -1.0
@@ -1649,7 +1601,7 @@ func (b *storageBuild) tmp03() {
 		}
 	}
 	evidence += b.f.tempdbFillerEvidence()
-	b.add("TMP03", rank, "None", EffortModerate, "tempdb", finding, tmp03Why, doThis, evidence)
+	b.add("TMP03", rank, "None", EffortModerate, "tempdb", finding, fromRecord, doThis, evidence)
 }
 
 // tempdbFiller says what fills tempdb most, in words for the TMP03 sentence, and the Do this for
@@ -1700,7 +1652,7 @@ func (f StorageFacts) tempdbFillerEvidence() string {
 func (b *storageBuild) idx01() {
 	f := b.f
 	if f.TablesError != "" {
-		b.skipped["IDX01"] = "Could not read the table sizes: " + f.TablesError
+		b.skipNow("IDX01", "Could not read the table sizes: "+f.TablesError)
 		return
 	}
 	finding := "No table in this database uses 1 MB or more."
@@ -1725,7 +1677,7 @@ func (b *storageBuild) idx01() {
 	if f.QueryStoreMB != nil && f.QueryStoreMaxMB != nil {
 		evidence += fmt.Sprintf(" Query Store: %s MB of the %s MB it may use.", n0(float64(*f.QueryStoreMB)), n0(float64(*f.QueryStoreMaxMB)))
 	}
-	b.add("IDX01", 5, "None", EffortNone, f.Database, finding, idx01Why, "", evidence)
+	b.add("IDX01", 5, "None", EffortNone, f.Database, finding, fromRecord, "", evidence)
 }
 
 // idx07: data files of 5 GB or more that are less than half used, one finding per file; a log of
@@ -1734,10 +1686,10 @@ func (b *storageBuild) idx07(filesNote string) {
 	f := b.f
 	switch {
 	case filesNote != "":
-		b.skipped["IDX07"] = filesNote
+		b.skipNow("IDX07", filesNote)
 		return
 	case f.SpaceUsedError != "":
-		b.skipped["IDX07"] = "Could not read the space used inside the files: " + f.SpaceUsedError
+		b.skipNow("IDX07", "Could not read the space used inside the files: "+f.SpaceUsedError)
 		return
 	}
 	var dataUsed, logAlloc, logUsed int64
@@ -1770,7 +1722,7 @@ func (b *storageBuild) idx07(filesNote string) {
 	case "LOG_BACKUP":
 		doThis = "The log is waiting for a log backup. Schedule log backups, or if point-in-time restore is not needed, ask the business about SIMPLE recovery. Then shrink the log once to a sensible size."
 	case "ACTIVE_TRANSACTION":
-		doThis = "A transaction is still open (see ACT02). Once it finishes, shrink the log once to a sensible size."
+		doThis = "A transaction is still open (see " + seeCheck("ACT02") + "). Once it finishes, shrink the log once to a sensible size."
 	default:
 		doThis = "Find out why the log grew (often one large operation). Once resolved, shrink the log once to a sensible size in a quiet period."
 	}
@@ -1790,7 +1742,7 @@ func (b *storageBuild) idx07(filesNote string) {
 func (b *storageBuild) idx10() {
 	f := b.f
 	if f.GrowingTablesError != "" {
-		b.skipped["IDX10"] = "Could not read the tables that only grow: " + f.GrowingTablesError
+		b.skipNow("IDX10", "Could not read the tables that only grow: "+f.GrowingTablesError)
 		return
 	}
 	candidates := GrowingCandidates(f.GrowingTables, f.Archives, f.Database, f.ServerNow)
@@ -1801,7 +1753,7 @@ func (b *storageBuild) idx10() {
 		if j, ok := findArchiveJob(f.Archives, f.Database, t.Schema, t.Name); ok {
 			b.add("IDX10", 5, "Planned", EffortModerate, QuoteName(t.Schema)+"."+QuoteName(t.Name),
 				fmt.Sprintf("%s.%s has %s rows (%s MB); kakapo archives its old rows nightly.", t.Schema, t.Name, n0(float64(t.Rows)), n0(t.MB)),
-				idx10Why, "Nothing to do: the job "+j.Name+" keeps it in check; the Tables row on this card shows its last run.",
+				fromRecord, "Nothing to do: the job "+j.Name+" keeps it in check; the Tables row on this card shows its last run.",
 				fmt.Sprintf("Rows: %s. Size: %s MB. %s.", n0(float64(t.Rows)), n0(t.MB), upperFirst(j.ArchivedWords())))
 			continue
 		}
@@ -1809,7 +1761,7 @@ func (b *storageBuild) idx10() {
 			b.add("IDX10", 5, "Planned", EffortModerate, QuoteName(t.Schema)+"."+QuoteName(t.Name),
 				fmt.Sprintf("%s.%s has %s rows (%s MB). %s.%s holds older rows, but no archive job runs on this server.",
 					t.Schema, t.Name, n0(float64(t.Rows)), n0(t.MB), archiveSchema, t.Name),
-				idx10Why, "Nothing to do unless the table should keep being archived: archive it again to start a job.",
+				fromRecord, "Nothing to do unless the table should keep being archived: archive it again to start a job.",
 				fmt.Sprintf("Rows: %s. Size: %s MB. The table %s.%s exists.", n0(float64(t.Rows)), n0(t.MB), archiveSchema, t.Name))
 			continue
 		}
@@ -1844,7 +1796,7 @@ func (b *storageBuild) idx10() {
 			finding += "."
 			evidence += fmt.Sprintf(" Its date column %s could not be read, so how far back its rows go is unknown.", t.DateCol)
 		}
-		b.add("IDX10", rank, "Planned", EffortModerate, QuoteName(t.Schema)+"."+QuoteName(t.Name), finding, idx10Why, idx10Do, evidence)
+		b.add("IDX10", rank, "Planned", EffortModerate, QuoteName(t.Schema)+"."+QuoteName(t.Name), finding, fromRecord, idx10Do, evidence)
 		if t.DateCol != "" {
 			b.withFix(FixArchiveTable)
 		}
@@ -1917,7 +1869,7 @@ func wholeMonths(a, now time.Time) int {
 func (b *storageBuild) idx13() {
 	f := b.f
 	if f.IdentityError != "" {
-		b.skipped["IDX13"] = "Could not read the identity columns: " + f.IdentityError
+		b.skipNow("IDX13", "Could not read the identity columns: "+f.IdentityError)
 		return
 	}
 	for _, c := range f.Identities {
@@ -1940,7 +1892,7 @@ func (b *storageBuild) idx13() {
 		b.add("IDX13", rank, "Planned", EffortProject, c.Table+"."+c.Column,
 			fmt.Sprintf("Identity column has used %s%% of its %s range (last value %s of %s).",
 				n1(c.PctUsed), c.Type, n0int(c.LastValue), n0int(c.MaxValue())),
-			idx13Why, doThis,
+			fromRecord, doThis,
 			fmt.Sprintf("Type %s, seed %d, increment %d.", c.Type, c.Seed, c.Increment))
 	}
 }
@@ -2081,7 +2033,7 @@ func (b *storageBuild) facts() []Fact {
 func (b *storageBuild) fourthFact() Fact {
 	f := b.f
 	var top *IdentityColumn
-	if _, skipped := b.skipped["IDX13"]; !skipped {
+	if !b.skipped["IDX13"] {
 		for i, c := range f.Identities {
 			if c.PctUsed >= 70 && (top == nil || c.PctUsed > top.PctUsed) {
 				top = &f.Identities[i]
@@ -2174,7 +2126,7 @@ const (
 func (b *storageBuild) idx06() {
 	f := b.f
 	if f.TablesError != "" {
-		b.skipped["IDX06"] = "Could not read the table sizes: " + f.TablesError
+		b.skipNow("IDX06", "Could not read the table sizes: "+f.TablesError)
 		return
 	}
 	for _, t := range f.Heaps {
@@ -2183,7 +2135,7 @@ func (b *storageBuild) idx06() {
 		}
 		size := fmt.Sprintf("%s, %s rows", mbText(int64(math.Round(t.DataMB))), n0int(t.Rows))
 		finding := t.Name + " has no clustered index (it is a heap): " + size + "."
-		why := idx06Why
+		why := mustCheck("IDX06").Why
 		indexes := "no nonclustered index"
 		if t.IndexCount > 0 {
 			indexes = plural(int64(t.IndexCount), "nonclustered index", "nonclustered indexes") + ", " + mbText(int64(math.Round(t.IndexMB)))

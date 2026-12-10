@@ -487,7 +487,6 @@ func BuildChangeWindow(f UpkeepFacts, previousNewest *time.Time) *ChangeWindow {
 const chg01MinDays = 7
 
 const (
-	chg01OffWhy   = "kakapo reads the changes made outside it (a release deployed, an index added in SSMS, a procedure altered) from SQL Server's default trace, and the tuning report measures them; the same trace is where MNT05 and MNT06 find shrinks, cache clears, growths and severe errors. The default trace is on when SQL Server is installed."
 	chg01OffDo    = "Switch the default trace back on (the fix): sp_configure 'default trace enabled', 1 with RECONFIGURE. It takes effect at once, without a restart, and keeps at most 100 MB on disk beside the error log. Ask first whoever switched it off."
 	chg01ShortWhy = "The tuning report compares a change against the five working days before it. A change the trace turned over before kakapo read it is missing from the change log, so \"did it help?\" has nothing to centre on."
 )
@@ -499,7 +498,7 @@ func (b *upkeepBuild) chg01() {
 	case f.TraceError != "":
 		b.skip(traceNotRead+f.TraceError, "CHG01")
 	case !f.TraceRunning:
-		b.add("CHG01", 3, "Online", EffortQuickWin, f.ServerName, chg01OffText, chg01OffWhy, chg01OffDo,
+		b.add("CHG01", 3, "Online", EffortQuickWin, f.ServerName, chg01OffText, fromRecord, chg01OffDo,
 			"sys.traces has no running trace with is_default = 1.", FixEnableDefaultTrace)
 	case f.TraceOldestUTC != nil && f.TraceDays() < chg01MinDays:
 		n := f.TraceDays()

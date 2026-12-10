@@ -267,7 +267,7 @@ func TestPerformanceWRK02(t *testing.T) {
 	x := one(t, fs, "WRK02")
 	if x.Severity != SeverityMedium || x.Owner != OwnerClientIT || x.When != WhenDecideFirst || x.Effort != EffortModerate ||
 		x.Finding != "Queries spend 25% of their waiting time queuing for a CPU." || x.Evidence != "Signal wait 250 s of 1000 s total wait." ||
-		x.Clock != ClockSinceRestart || x.Why != wrk02Why || x.DoThis != wrk02Do {
+		x.Clock != ClockSinceRestart || x.Why != mustCheck("WRK02").Why || x.DoThis != wrk02Do {
 		t.Errorf("WRK02 %+v", x)
 	}
 	if c.ForClientIT != 1 || c.Facts[1].Value != "25% signal waits" || c.Facts[1].Tone != ToneBad {
@@ -377,7 +377,7 @@ func TestPerformanceWRK06(t *testing.T) {
 		_, fs, _ := runPerf(f)
 		x := one(t, fs, "WRK06")
 		if x.Severity != c.sev || x.When != c.when || x.Finding != c.text || x.Evidence != "Counter since 2026-10-24 11:00." ||
-			x.Why != wrk06Why || x.Clock != ClockSinceRestart {
+			x.Why != deadlockWhy || x.Clock != ClockSinceRestart {
 			t.Errorf("%d: %+v", c.deadlocks, x)
 		}
 		if c.sev == SeverityInfo && x.Effort != EffortNone || c.sev != SeverityInfo && x.Effort != EffortModerate {
@@ -526,7 +526,7 @@ func TestPerformanceACT02(t *testing.T) {
 	x := byObject["Session 70"]
 	if x.Severity != SeverityHigh || x.Owner != OwnerVendor || x.When != WhenNone || x.Effort != EffortNone || x.Clock != ClockNow ||
 		x.Finding != "Session 70 (appsvc on APP01) has had a transaction open for 31 minutes and is doing nothing." ||
-		x.Evidence != "Program: AppScheduler. Started: 2026-11-03 10:50:00. Log used: 3.0 MB. Last statement: BEGIN TRAN" || x.Why != act02Why {
+		x.Evidence != "Program: AppScheduler. Started: 2026-11-03 10:50:00. Log used: 3.0 MB. Last statement: BEGIN TRAN" || x.Why != mustCheck("ACT02").Why {
 		t.Errorf("ACT02 %+v", x)
 	}
 	if x := byObject["Session 71"]; x.Severity != SeverityMedium || x.Finding != "Session 71 (? on ?) has had a transaction open for 6 minutes." {
@@ -600,7 +600,7 @@ func TestPerformancePRS01(t *testing.T) {
 	}
 	f.Grants.Waiting = 1
 	_, fs, _ = runPerf(f)
-	if x := one(t, fs, "PRS01"); x.Severity != SeverityHigh || !strings.Contains(x.Evidence, "; 4 offline (see INS17).") {
+	if x := one(t, fs, "PRS01"); x.Severity != SeverityHigh || !strings.Contains(x.Evidence, "; 4 offline (see \"SQL Server uses all the server's CPUs\" under Setup and configuration).") {
 		t.Errorf("PRS01 with offline schedulers: %+v", x)
 	}
 	// Why and do this name each signal that fired.
@@ -642,7 +642,7 @@ func TestPerformanceQRY01(t *testing.T) {
 	if x.Severity != SeverityInfo || x.Clock != ClockSinceRestart || x.Object != "dbo.USP_PICKING" || x.When != WhenDecideFirst ||
 		x.Effort != EffortModerate ||
 		x.Finding != "Uses 30.0% of all query CPU on the server: 1,000 runs, 300 ms CPU and 5,000 page reads per run. About 100 runs a day." ||
-		x.DoThis != qry01Do+" To see every statement in dbo.USP_PICKING, open the query: its detail lists them all, most reads first."+qry01Arithabort || x.Why != qry01Why ||
+		x.DoThis != qry01Do+" To see every statement in dbo.USP_PICKING, open the query: its detail lists them all, most reads first."+qry01Arithabort || x.Why != mustCheck("QRY01").Why ||
 		x.Evidence != "Page reads per run: min 4,000, avg 5,000, max 6,000. Max CPU: 900 ms. Query hash: 0x01. Query: SELECT TOP (1) *   FROM dbo.Pick" {
 		t.Errorf("plan cache %+v", x)
 	}
@@ -689,7 +689,7 @@ func TestPerformanceQRY01(t *testing.T) {
 		{"waits", waits, SeverityLow, " It spends most of its time waiting, not working: 3,000 ms elapsed against 100 ms CPU per run.",
 			" Waiting rather than working means blocking (ACT01, IDX11) or reading from disk: fix that before tuning the query itself.", ""},
 		{"variants", variants, SeverityLow, " It arrives as 50 separate statements with the values typed into the SQL text.",
-			" The code should pass values as parameters so SQL Server reuses one plan (see SRV06).", ""},
+			" The code should pass values as parameters so SQL Server reuses one plan (see \"Plan cache bloat (optimize for ad hoc workloads)\" under Setup and configuration).", ""},
 		{"warnings", warned, SeverityLow,
 			" Its plan has an implicit conversion that can stop SQL Server using an index. Its plan shows: key lookups (the index used does not hold every column needed).",
 			" Implicit conversion: usually a variable, parameter or join column whose type differs from the column it is compared with.",
@@ -830,7 +830,7 @@ func TestBuildDeadlockReport(t *testing.T) {
 	}
 	x := r.Findings[0]
 	if x.CheckID != "DLK01" || x.Severity != SeverityHigh || x.Clock != ClockWindow || x.When != WhenDecideFirst || x.Effort != EffortModerate ||
-		x.Owner != OwnerUs || x.Why != wrk06Why || x.DoThis != dlk01Do || x.Object != "dbo.IntegrationPost / dbo.USP_PICKING" ||
+		x.Owner != OwnerUs || x.Why != deadlockWhy || x.DoThis != dlk01Do || x.Object != "dbo.IntegrationPost / dbo.USP_PICKING" ||
 		x.Finding != "10 deadlocks in 7 days between dbo.IntegrationPost and dbo.USP_PICKING, on dbo.Pick, dbo.Stock; the last was 2026-11-03 08:30 UTC." ||
 		x.Evidence != "Lock types: keylock dbo.Stock: held X, wanted U. Last victim statement: UPDATE dbo.Stock SET x = 1" {
 		t.Errorf("DLK01 %+v", x)
@@ -1102,7 +1102,7 @@ func TestPerformancePRS02(t *testing.T) {
 		}
 		x := one(t, fs, "PRS02")
 		if x.Severity != c.sev || x.Clock != ClockSinceRestart || x.Owner != OwnerUs || x.When != WhenDecideFirst || x.Effort != EffortModerate ||
-			x.Why != prs02Why || x.DoThis != prs02Do || x.ThenCheck != "Re-run after a business day: no new timeouts in PRS02." {
+			x.Why != mustCheck("PRS02").Why || x.DoThis != prs02Do || x.ThenCheck != "Re-run after a business day: no new timeouts in PRS02." {
 			t.Errorf("%d: %+v", c.timeouts, x)
 		}
 	}

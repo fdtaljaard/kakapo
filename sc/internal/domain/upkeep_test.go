@@ -71,7 +71,7 @@ func TestUpkeepMNT01(t *testing.T) {
 	x := one(t, fs, "MNT01")
 	if x.Severity != SeverityHigh || x.Owner != OwnerClientIT || x.When != WhenOnline || x.Effort != EffortQuickWin ||
 		x.Object != `SQL01\WMS` || x.Finding != "SQL Server Agent is not running." || x.Evidence != "Status: Stopped, startup: Manual." ||
-		x.Why != mnt01StoppedWhy || x.DoThis != mnt01StoppedDo || x.ThenCheck != "Re-run: MNT01 gone." {
+		x.Why != mustCheck("MNT01").Why || x.DoThis != mnt01StoppedDo || x.ThenCheck != "Re-run: MNT01 gone." {
 		t.Errorf("stopped %+v", x)
 	}
 	if c.Status != StatusAmber || c.StatusText != "1 thing to do" || c.Verdict != x.Finding || c.ForClientIT != 1 || statusOf(cs, "MNT01").Status != CheckFinding {
@@ -177,7 +177,7 @@ func TestUpkeepMNT02(t *testing.T) {
 	if b.Severity != SeverityHigh || b.Owner != OwnerUs || b.Effort != EffortModerate || b.When != WhenOnline || b.Object != `SQL01\WMS` ||
 		b.Finding != `Agent job "DatabaseBackup - USER_DATABASES - FULL" failed 3 times in the last 7 days.` ||
 		b.Evidence != `Last failure: 2026-11-02. Step "Backup": Executed as user: NT SERVICE\SQLAgent. The disk is full.` ||
-		b.Why != mnt02Why || b.DoThis != mnt02Do || b.ThenCheck != "Re-run after 7 days: MNT02 gone." {
+		b.Why != mustCheck("MNT02").Why || b.DoThis != mnt02Do || b.ThenCheck != "Re-run after 7 days: MNT02 gone." {
 		t.Errorf("backup job %+v", b)
 	}
 	if o.Severity != SeverityMedium || o.Finding != `Agent job "Nightly cleanup" failed once in the last 7 days.` || o.Evidence != "Last failure: 2026-10-30." {
@@ -221,7 +221,7 @@ func TestUpkeepMNT03(t *testing.T) {
 	c, fs, _ := runUpkeep(f)
 	x := one(t, fs, "MNT03")
 	if x.Severity != SeverityMedium || x.Effort != EffortModerate || x.Finding != "No enabled index or statistics maintenance job was found." ||
-		x.Why != mnt03Why || x.DoThis != mnt03Do || x.Evidence != "" || x.Object != `SQL01\WMS` || x.FixID != FixMaintenanceJob {
+		x.Why != mustCheck("MNT03").Why || x.DoThis != mnt03Do || x.Evidence != "" || x.Object != `SQL01\WMS` || x.FixID != FixMaintenanceJob {
 		t.Errorf("MNT03 %+v", x)
 	}
 	if c.Facts[2].Value != "none found" || c.Facts[2].Tone != ToneBad {
@@ -248,7 +248,7 @@ func TestUpkeepMNT04(t *testing.T) {
 	x := one(t, fs, "MNT04")
 	if x.Severity != SeverityMedium || x.Owner != OwnerUs || x.When != WhenOnline || x.Effort != EffortQuickWin || x.Object != "WarehouseLive" ||
 		x.Finding != "7 statistics on large tables are out of date (over 20% of rows changed, not updated for 7+ days)." ||
-		x.Why != mnt04Why ||
+		x.Why != mustCheck("MNT04").Why ||
 		x.DoThis != "Update them outside peak hours: USE [WarehouseLive]; EXEC sp_updatestats;  Then schedule regular statistics maintenance (MNT03)." ||
 		x.Evidence != "Most changed tables: dbo.Big (400000 changes / 900000 rows), wms.Tx (30000 changes / 70000 rows), dbo.Mid (20000 changes / 50000 rows), wms.Log (9000 changes / 20000 rows), dbo.Six (2500 changes / 12000 rows)" ||
 		x.FixID != FixUpdateStatistics || x.ThenCheck != "Re-run after the job: MNT04 empty." {
@@ -412,7 +412,7 @@ func TestUpkeepMNT07(t *testing.T) {
 	x := one(t, fs, "MNT07")
 	if x.Severity != SeverityLow || x.Owner != OwnerClientIT || x.Effort != EffortQuickWin ||
 		x.Finding != "No operator with an email address exists, so no alert or job failure can reach anyone." ||
-		x.Why != mnt07Why || x.DoThis != mnt07Do || x.Evidence != "Operators with email: 0. Alerts enabled: 10." ||
+		x.Why != mustCheck("MNT07").Why || x.DoThis != mnt07Do || x.Evidence != "Operators with email: 0. Alerts enabled: 10." ||
 		x.ThenCheck != "RAISERROR('Alert test' 18 1) WITH LOG reaches the operator's mailbox." || x.FixID != FixOperatorAlerts {
 		t.Errorf("no operator %+v", x)
 	}
@@ -634,7 +634,7 @@ func TestUpkeepMNT05Phase3f(t *testing.T) {
 		t.Errorf("evict %+v", ev)
 	}
 	as := by["AUTO_SHRINK ran 6 times in the last 7 days on WarehouseLive."]
-	if as.Severity != SeverityMedium || as.When != WhenOnline || as.Why != dbc03Why || as.FixID != FixAutoShrink ||
+	if as.Severity != SeverityMedium || as.When != WhenOnline || as.Why != mustCheck("DBC03").Why || as.FixID != FixAutoShrink ||
 		as.Evidence != "Last: 2026-11-02 22:05 by ? from ?." {
 		t.Errorf("auto-shrink here %+v", as)
 	}
@@ -731,7 +731,7 @@ func TestUpkeepMNT08(t *testing.T) {
 	x := one(t, fs, "MNT08")
 	if x.Severity != SeverityLow || x.Owner != OwnerUs || x.When != WhenOnline || x.Effort != EffortQuickWin || x.Object != `SQL01\WMS` ||
 		x.Finding != "msdb keeps 182,000 backup history rows going back to 2025-06-01 and 9,400 job history rows; nothing prunes them." ||
-		x.Why != mnt08Why || x.DoThis != mnt08Do || x.ThenCheck != "Re-run after the first cleanup: MNT08 gone." || x.FixID != FixHistoryCleanup ||
+		x.Why != mustCheck("MNT08").Why || x.DoThis != mnt08Do || x.ThenCheck != "Re-run after the first cleanup: MNT08 gone." || x.FixID != FixHistoryCleanup ||
 		x.Evidence != "Backup history (msdb.dbo.backupset): 182,000 rows since 2025-06-01. Job history (msdb.dbo.sysjobhistory): 9,400 rows since 2026-10-04. No enabled job runs sp_delete_backuphistory, sp_purge_jobhistory or a CommandLog cleanup." {
 		t.Errorf("MNT08 %+v", x)
 	}

@@ -2,7 +2,10 @@ package domain
 
 import (
 	"encoding/json"
+	"fmt"
+	"slices"
 	"sort"
+	"strings"
 )
 
 // Severity is how bad a finding is, in the words of the HTML reports. The scan ranks 1..5.
@@ -199,8 +202,10 @@ type CardDetail struct {
 	NoKeyTables *DesignNoKeyTables `json:"noKeyTables,omitempty"`
 }
 
-// Check is one check the app implements: which card it belongs to, its title, the question it
-// answers, who acts on it and how to see that the action worked.
+// Check is one check the app implements and what kakapo knows about it: which card it belongs to, its
+// title, the question it answers, who acts on it, how to see that the action worked, the rule it holds
+// a server to, why that matters and what the rule rests on (docs/architecture-review-2026-12-09.md,
+// 5.5). The records are written per card in knowledge_<card>.go.
 type Check struct {
 	ID        string
 	Card      CardID
@@ -208,208 +213,103 @@ type Check struct {
 	Question  string
 	Owner     string
 	ThenCheck string
+	// Rule is what the check holds a server to and when it speaks up, in plain words. Where the builder
+	// keeps a number as a constant the rule is built from it, so the two cannot drift apart.
+	Rule string
+	// Why is why it matters. It is the finding's "Why it matters" unless the builder says it another
+	// way for the case it found (a variant, or a sentence with a measured number in it).
+	Why string
+	// Sources are what the rule rests on: at least one (SCOPE rule 2), and a test keeps it so.
+	Sources []Source
 }
 
-// Checks is the catalogue of the checks the app implements, in catalogue order. Titles come
-// from the scan's catalogue, questions, owners and "then check" from Checks.csv.
-var Checks = []Check{
-	{"BAK01", CardBackups, "A full backup exists", "Has this database ever had a full backup?", OwnerClientIT,
-		"Re-run: BAK01 gone and BAK05 shows the data-loss window."},
-	{"BAK02", CardBackups, "Transaction log backups", "Is the log backed up in FULL recovery?", OwnerClientIT,
-		"Re-run: BAK02 gone and the log stops growing (STO07)."},
-	{"BAK03", CardBackups, "Integrity check (DBCC CHECKDB)", "Has CHECKDB run in the last two weeks?", OwnerClientIT,
-		"Re-run after the job runs: BAK03 gone."},
-	{"BAK04", CardBackups, "Suspect (damaged) pages recorded", "Are there suspect (damaged) pages?", OwnerClientIT,
-		"CHECKDB clean and the DBA cleared msdb.dbo.suspect_pages."},
-	{"BAK05", CardBackups, "Worst-case data loss", "How much data could be lost in the worst case?", OwnerClientIT,
-		"Re-run after a week: the window in BAK05 matches what the client agreed."},
-	{"BAK06", CardBackups, "Full backups thrown away (NUL)", "Was a full backup written to NUL, breaking the differentials?", OwnerClientIT,
-		"Re-run after a real full backup: BAK06 gone."},
-	{"DBC12", CardBackups, "Delayed durability", "Can a committed transaction be lost in a crash?", OwnerUs,
-		"Re-run: DBC12 gone."},
-	{"DBC08", CardBackups, "Recovery model matches data-loss tolerance",
-		"Does the recovery model match what the business can afford to lose?", OwnerClientIT,
-		"BAK05 shows the agreed data-loss window."},
+// Source is one thing a check's rule rests on. Only what was read counts: a page of Microsoft's
+// documentation that was opened, a published script or article the check was taken from, or kakapo's own
+// reasoning, said in a sentence.
+type Source struct {
+	Kind  string `json:"kind"`
+	Title string `json:"title"`
+	// URL is given only for a page that was opened and read when the record was written.
+	URL string `json:"url,omitempty"`
+	// Note is what was taken from the source. For SourceOurs it is the reasoning, and it is required.
+	Note string `json:"note,omitempty"`
+}
 
-	{"STO01", CardStorage, "Disk free space", "Is there enough free disk space?", OwnerClientIT,
-		"Re-run: free space above the threshold in STO01."},
-	{"STO02", CardStorage, "Percentage autogrowth", "Is autogrowth a percentage?", OwnerUs,
-		"Re-run: STO02 gone."},
-	{"STO03", CardStorage, "Autogrowth too small or disabled", "Is autogrowth too small or disabled?", OwnerUs,
-		"Re-run: STO03 gone. Fewer growth events in MNT05."},
-	{"STO04", CardStorage, "Files close to a size limit", "Is a file close to its size limit?", OwnerUs,
-		"Re-run: STO04 gone."},
-	{"STO05", CardStorage, "Database files on the system drive (C:)", "Are database files on the system drive?", OwnerClientIT,
-		"Re-run after the move: STO05 gone."},
-	{"STO06", CardStorage, "Data and log on the same volume", "Are data and log on the same volume?", OwnerClientIT,
-		"Re-run after the move: STO06 gone and log write latency in STO09 lower."},
-	{"STO07", CardStorage, "Log file larger than the data", "Is the log bigger than the data?", OwnerUs,
-		"Re-run after the next log backup: STO07 gone."},
-	{"STO08", CardStorage, "Virtual log file (VLF) count", "Does the log have too many VLFs?", OwnerUs,
-		"Re-run: VLF count in STO08 under the threshold."},
-	{"STO09", CardStorage, "Storage latency", "Is storage latency acceptable?", OwnerClientIT,
-		"Re-run after a business day: latency in STO09 lower."},
-	{"TMP01", CardStorage, "Number of TempDB data files", "Does TempDB have enough data files?", OwnerUs,
-		"Re-run after restart: TMP01 gone and PAGELATCH waits in WRK01 lower."},
-	{"TMP02", CardStorage, "TempDB data files equal in size and growth", "Are TempDB files the same size and growth?", OwnerUs,
-		"Re-run: TMP02 gone."},
-	{"TMP03", CardStorage, "TempDB more than half full", "Is TempDB more than half full?", OwnerUs,
-		"Re-run: TMP03 gone. Find the query that filled it in ACT03 or the live check."},
-	{"IDX01", CardStorage, "Where the space goes", "Where does the space go?", OwnerUs,
-		"Context only."},
-	{"IDX06", CardStorage, "Large tables without a clustered index (heaps)", "Which large tables are heaps?", OwnerUs,
-		"Re-run after adding the clustered index: IDX06 gone."},
-	{"IDX07", CardStorage, "Oversized or mostly empty files", "Are files mostly empty or is the log bigger than the data?", OwnerUs,
-		"Re-run: IDX07 gone."},
-	{"IDX10", CardStorage, "Application tables that only grow", "Which tables grow for ever?", OwnerVendor,
-		"Re-run after the cleanup: the row count stopped growing."},
-	{"IDX13", CardStorage, "Identity columns running out of numbers", "Is an identity column about to run out?", OwnerUs,
-		"Re-run: percent used in IDX13 reset after the change."},
-	{"STO10", CardStorage, "Room to run CHECKDB", "Is there room to run DBCC CHECKDB on this database?", OwnerClientIT,
-		"Run the estimate again: STO10 passed."},
-	{"STO11", CardStorage, "Transaction log usage", "Is the log about to fill up?", OwnerUs,
-		"Re-run: STO11 gone and the log under 50% used."},
-	{"STO12", CardStorage, "Disk growth forecast", "When will the disk be full?", OwnerClientIT,
-		"Re-run after a week: the forecast is longer."},
+// Kinds of source.
+const (
+	SourceMicrosoft    = "microsoft"    // Microsoft's documentation: the authority on what SQL Server does
+	SourcePractitioner = "practitioner" // a published script or article of a named expert: practice and thresholds
+	SourceOurs         = "ours"         // kakapo's own rule or number, with its reasoning in Note
+)
 
-	{"INS01", CardSetup, "SQL Server version and support status",
-		"Is this version supported and is the latest cumulative update installed?", OwnerClientIT,
-		"Re-run the health check: INS01 shows the new build."},
-	{"INS02", CardSetup, "Max server memory is configured", "Is max server memory set at all?", OwnerUs,
-		"Re-run tomorrow: INS02 gone and no new paging on the host."},
-	{"INS03", CardSetup, "Max server memory is sized sensibly", "Does max server memory leave Windows enough and use enough?", OwnerUs,
-		"Re-run tomorrow: INS03 gone."},
-	{"INS04", CardSetup, "Max degree of parallelism (MAXDOP)", "Is MAXDOP capped sensibly?", OwnerUs,
-		"Re-run after a business day: parallelism waits in WRK01 lower."},
-	{"INS05", CardSetup, "Cost threshold for parallelism", "Is cost threshold for parallelism still 5?", OwnerUs,
-		"Re-run after a business day: CXPACKET share in WRK01 lower."},
-	{"INS06", CardSetup, "Plan cache bloat (optimize for ad hoc workloads)", "Is the plan cache full of single-use plans?", OwnerUs,
-		"Re-run after a day: single-use MB in INS06 lower."},
-	{"INS07", CardSetup, "Instant file initialization", "Is instant file initialization on?", OwnerClientIT,
-		"Re-run: INS07 gone (needs a SQL Server restart to take effect)."},
-	{"INS08", CardSetup, "Lock pages in memory", "Is lock pages in memory granted where it should be?", OwnerClientIT,
-		"Re-run after restart: INS08 gone."},
-	{"INS09", CardSetup, "Priority boost is off", "Is priority boost off?", OwnerUs,
-		"Re-run after restart: INS09 gone."},
-	{"INS10", CardSetup, "Backup compression default", "Is backup compression the default?", OwnerUs,
-		"Next backup is smaller in msdb.dbo.backupset (compressed_backup_size)."},
-	{"INS11", CardSetup, "Server-wide index fill factor", "Is the server-wide fill factor at the default?", OwnerUs,
-		"Re-run: INS11 gone."},
-	{"INS12", CardSetup, "Windows low on memory", "Has Windows signalled low physical memory recently?", OwnerClientIT,
-		"Re-run after a day: no new low-memory signal in INS12."},
-	{"INS13", CardSetup, "Windows power plan", "Is the Windows power plan High Performance?", OwnerClientIT,
-		"Re-run: INS13 gone. CPU-bound queries should be measurably faster."},
-	{"INS14", CardSetup, "Server settings waiting for RECONFIGURE", "Is a changed server setting waiting to take effect?", OwnerUs,
-		"Re-run: INS14 gone."},
-	{"INS15", CardSetup, "Global trace flags", "Which trace flags are on, and should they be?", OwnerUs,
-		"Re-run after a restart: the same flags in INS15 (or none)."},
-	{"INS16", CardSetup, "Min server memory, lightweight pooling, affinity", "Are rarely-needed server options set?", OwnerUs,
-		"Re-run: INS16 gone."},
-	{"INS17", CardSetup, "SQL Server uses all the server's CPUs", "Can SQL Server use every CPU the server has?", OwnerClientIT,
-		"Re-run after the change and the restart: INS17 gone, and scheduler_count equals cpu_count in sys.dm_os_sys_info."},
-	{"DBC02", CardSetup, "AUTO_CLOSE is off", "Is AUTO_CLOSE off?", OwnerUs, "Re-run: DBC02 gone."},
-	{"DBC03", CardSetup, "AUTO_SHRINK is off", "Is AUTO_SHRINK off?", OwnerUs, "Re-run: DBC03 gone."},
-	{"DBC04", CardSetup, "Page verify uses CHECKSUM", "Is page verify CHECKSUM?", OwnerUs, "Re-run: DBC04 gone."},
-	{"DBC05", CardSetup, "Automatic statistics are on", "Are automatic statistics on?", OwnerUs, "Re-run: DBC05 gone."},
-	{"DBC06", CardSetup, "Compatibility level", "Is the compatibility level current?", OwnerUs,
-		"Re-run after the change and a business day: no regression in the Tuning Report."},
-	{"DBC07", CardSetup, "Database owner is a valid login", "Does the database owner exist as a login?", OwnerUs,
-		"Re-run: DBC07 gone."},
-	{"DBC09", CardSetup, "Indirect checkpoints (target recovery time)", "Are indirect checkpoints in use?", OwnerUs,
-		"Re-run: DBC09 gone."},
-	{"DBC10", CardSetup, "Query Store is on and recording", "Is Query Store on and recording?", OwnerUs,
-		"Re-run: DBC10 gone. The Tuning Report can run after a few days."},
-	{"DBC11", CardSetup, "TRUSTWORTHY is off", "Is TRUSTWORTHY off?", OwnerUs,
-		"Re-run: DBC11 gone and CLR code still runs."},
-	{"DBC13", CardSetup, "Database open to everyone (MULTI_USER)", "Can the application connect?", OwnerUs,
-		"Re-run: DBC13 gone and the application connects."},
-	{"DBC14", CardSetup, "Database scoped configurations", "Does this database override the server's settings?", OwnerUs,
-		"Context: INS04 and CFG01 read the server; DBC14 says what this database changes."},
-	{"CFG01", CardSetup, "Legacy cardinality estimator forced", "Are there options that slow the database down?", OwnerUs,
-		"Re-run: CFG01 gone."},
-	{"CPY01", CardSetup, "Where this database came from", "Where was this database restored from?", OwnerUs,
-		"Context only."},
-	{"CPY02", CardSetup, "Collation matches the server", "Does the collation match the server?", OwnerVendor,
-		"Decide first: collation is a project."},
-	{"CPY04", CardSetup, "Users without a matching login (orphaned)", "Are there users without a login?", OwnerUs,
-		"Re-run: CPY04 gone."},
-	{"CPY06", CardSetup, "CLR code can run", "Can the CLR code run?", OwnerUs, "A procedure that uses the CLR code runs without error."},
+// learn is a page of Microsoft's documentation that was opened and read, with what was taken from it.
+func learn(title, url, taken string) Source {
+	return Source{Kind: SourceMicrosoft, Title: "Microsoft Learn: " + title, URL: url, Note: taken}
+}
 
-	{"MNT01", CardUpkeep, "SQL Server Agent is running", "Is SQL Server Agent running and automatic?", OwnerClientIT,
-		"Re-run: MNT01 gone."},
-	{"MNT02", CardUpkeep, "Failed Agent jobs (last 7 days)", "Did any Agent job fail in the last 7 days?", OwnerUs,
-		"Re-run after 7 days: MNT02 gone."},
-	{"MNT03", CardUpkeep, "Index / statistics maintenance job exists", "Is there an index and statistics maintenance job?", OwnerUs,
-		"Re-run after the first run: MNT03 gone and MNT04 empty."},
-	{"MNT04", CardUpkeep, "Out-of-date statistics", "Are statistics out of date on big tables?", OwnerUs,
-		"Re-run after the job: MNT04 empty."},
-	{"MNT05", CardUpkeep, "Shrinks, cache clears and file growth events (last 7 days)", "Did a shrink or a cache clear run recently?", OwnerUs,
-		"Re-run after 7 days: MNT05 gone. STO08 and WRK01 should not get worse again."},
-	{"MNT06", CardUpkeep, "Crashes (memory dumps) and severe errors",
-		"Has SQL Server crashed (memory dump) or logged severe errors recently?", OwnerClientIT,
-		"Re-run after 7 days: MNT06 gone."},
-	{"MNT07", CardUpkeep, "Alerts and an operator for corruption and severe errors",
-		"Will anyone be told about corruption or a severe error?", OwnerClientIT,
-		"RAISERROR('Alert test' 18 1) WITH LOG reaches the operator's mailbox."},
-	{"MNT08", CardUpkeep, "msdb history kept for ever", "Does anything prune the backup and job history?", OwnerUs,
-		"Re-run after the first cleanup: MNT08 gone."},
-	// Phase 5q (docs/phase5q-contract.md, section 1): a home-grown index job.
-	{"MNT09", CardUpkeep, "A home-grown index job", "Does a procedure of its own rebuild indexes on a schedule?", OwnerUs,
-		"After a week without it: MNT09 gone, and MNT04 stays quiet."},
-	// Phase 5f (docs/phase5f-contract.md): the default trace that feeds the change log.
-	{"CHG01", CardUpkeep, "Changes made outside kakapo are seen", "Can kakapo see the changes made outside it, for a week back?", OwnerUs,
-		"Re-run: CHG01 gone, and the line under Recent changes names the trace's days."},
-	// Phase 5w (docs/phase5w-contract.md, B7): kakapo's own change log on the server it changed.
-	{"CHG02", CardUpkeep, "kakapo's change log is on the server", "Can anyone on the server see what kakapo changed there?", OwnerUs,
-		"Re-run: CHG02 gone, and master.dbo.kakapo_ChangeLog holds as many rows as kakapo's own log of the server."},
+// published is a published script or article of a named expert, with what was taken from it.
+func published(title, taken string) Source {
+	return Source{Kind: SourcePractitioner, Title: title, Note: taken}
+}
 
-	{"PRS01", CardPerformance, "Pressure right now", "Is the server short of threads, CPU or memory right now?", OwnerUs,
-		"Re-run: PRS01 gone"},
-	{"PRS02", CardPerformance, "Queries that gave up waiting for memory", "Did queries fail waiting for memory since the restart?", OwnerUs,
-		"Re-run after a business day: no new timeouts in PRS02."},
-	{"ACT01", CardPerformance, "Blocking right now", "Who is blocking right now?", OwnerUs,
-		"Blocking gone and IDX11 shows which table it was on."},
-	{"ACT02", CardPerformance, "Transactions left open", "Which transactions are left open?", OwnerVendor,
-		"Re-run: ACT02 gone."},
-	{"WRK01", CardPerformance, "Top wait types", "What does the server wait on most?", OwnerUs,
-		"Re-run after a business day: the top wait's share is lower."},
-	{"WRK02", CardPerformance, "CPU pressure (signal waits)", "Is the server short of CPU?", OwnerClientIT,
-		"Re-run after a business day: signal wait share in WRK02 lower."},
-	{"WRK03", CardPerformance, "Missing index suggestions", "Which missing indexes would help most?", OwnerUs,
-		"Never create a suggested index as it is: check the table's existing indexes first."},
-	{"WRK05", CardPerformance, "Poison waits since restart", "Have any poison waits occurred since restart?", OwnerUs,
-		"Re-run after a business day: no new poison wait seconds in WRK05."},
-	{"WRK06", CardPerformance, "Deadlocks", "How often does the server deadlock?", OwnerUs,
-		"Re-run after 7 days: deadlocks per day in WRK06 lower."},
-	{"WRK08", CardPerformance, "CPU over the last four hours", "Who used the CPU: SQL Server or something else on the box?", OwnerClientIT,
-		"Re-run after a business day: other processes under 25% in WRK08."},
-	{"SRV04", CardPerformance, "Which databases use the server", "Is this database the busy one on the server?", OwnerUs,
-		"Context: if another database is busier, choose that database and check it too."},
-	{"SRV07", CardPerformance, "Plans compiled per batch", "Does the server compile a plan for too many batches?", OwnerVendor,
-		"Re-run after a day: compile share in SRV07 lower once the code uses parameters."},
-	{"QRY01", CardPerformance, "Costliest queries", "Which queries in this database cost the most, and why?", OwnerUs,
-		"Re-run after a business day: the query's share is lower"},
-	{"DLK01", CardPerformance, "Deadlock report", "Which procedures deadlock with each other?", OwnerUs,
-		"Re-run after a week: fewer deadlocks for the top pair"},
-	{"BLK01", CardPerformance, "Blocking history", "What blocked users this week, and how often?", OwnerUs,
-		"Re-run after a week: fewer occurrences for the top blocker"},
+// ours is kakapo's own rule or number, with the reasoning behind it.
+func ours(reasoning string) Source {
+	return Source{Kind: SourceOurs, Title: "kakapo", Note: reasoning}
+}
 
-	// Phase 5n (docs/phase5n-contract.md): the Design card's first check, foreign keys without an index,
-	// raised only when rows were deleted from the referenced table in the window.
-	{"IDX14", CardDesign, "Foreign keys without an index", "Which foreign keys make deletes read a whole table?", OwnerUs,
-		"Re-run: IDX14 gone for that key; deletes on the parent table faster (the tuning report, when the deletes are in Query Store)."},
-	// Phase 5o (docs/phase5o-contract.md, section 2): duplicate indexes, the triage's IDX04 (Checks.csv 60).
-	{"IDX04", CardDesign, "Duplicate indexes", "Which indexes copy another one?", OwnerUs,
-		"Re-run: IDX04 gone for that table; the keeper's reads went up by what the copy had."},
-	// Phase 5s (docs/phase5s-contract.md, section 2): tables without a primary key, kakapo's own check.
-	{"DES01", CardDesign, "Tables without a primary key", "Which tables have no primary key?", OwnerVendor,
-		"Re-run: DES01 gone for that table."},
+// Checks is the catalogue of the checks the app implements, in catalogue order: the order of the checks
+// list on every card. Titles come from the scan's catalogue, questions, owners and "then check" from
+// Checks.csv. The order and those words are pinned by TestCheckCatalogueIsPinned.
+var Checks = slices.Concat(backupsKnowledge, storageKnowledge, setupKnowledge, upkeepKnowledge,
+	performanceKnowledge, designKnowledge, decisionsKnowledge)
 
-	// Phase 5m (docs/phase5m-contract.md): the decisions for a database. A decision is not a finding and no
-	// card lists it; its catalogue entry keeps its rule, sources and fix the one way.
-	{"DEC01", CardDecisions, "Row versioning (READ COMMITTED SNAPSHOT)",
-		"Should this database let readers use row versions instead of waiting for writers?", OwnerUs,
-		"After a few working days: the row says On and TMP03 is not raised; the tuning report's lock threads waiting went down."},
+// Text is the check's record as plain text: what it asks, the rule, why it matters, how to see it was
+// dealt with, and what it rests on. It is the one rendering for anything that shows or hands on what
+// kakapo knows about a check (Copy, a glossary, the AI's reference).
+func (c Check) Text() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s: %s\n", c.ID, c.Title)
+	if def, ok := FindCardDef(c.Card); ok {
+		fmt.Fprintf(&b, "Card: %s. Acted on by: %s.\n", def.Title, c.Owner)
+	} else {
+		fmt.Fprintf(&b, "Acted on by: %s.\n", c.Owner)
+	}
+	fmt.Fprintf(&b, "Question: %s\n", c.Question)
+	if c.Rule != "" {
+		fmt.Fprintf(&b, "Rule: %s\n", c.Rule)
+	}
+	if c.Why != "" {
+		fmt.Fprintf(&b, "Why it matters: %s\n", c.Why)
+	}
+	fmt.Fprintf(&b, "Then check: %s\n", c.ThenCheck)
+	if len(c.Sources) > 0 {
+		b.WriteString("Based on:\n")
+		for _, s := range c.Sources {
+			b.WriteString("- " + s.Text() + "\n")
+		}
+	}
+	return b.String()
+}
+
+// Text is the source on one line: its title, what was taken from it, and its address when it has one.
+func (s Source) Text() string {
+	out := s.Title
+	if s.Note != "" {
+		out += ": " + s.Note
+	}
+	if s.URL != "" {
+		out += " (" + s.URL + ")"
+	}
+	return out
+}
+
+// sourceTitles are the sources by their titles, as a row shows them.
+func sourceTitles(sources []Source) []string {
+	out := []string{}
+	for _, s := range sources {
+		out = append(out, s.Title)
+	}
+	return out
 }
 
 // CheckByID returns a check of the catalogue by its id.
@@ -429,6 +329,159 @@ func ChecksFor(card CardID) []Check {
 		if c.Card == card {
 			out = append(out, c)
 		}
+	}
+	return out
+}
+
+// mustCheck is a check of the catalogue by its id. A builder that names a check the catalogue does not
+// have is a mistake in the code, not something a server can cause: it stops at once, where a test sees it.
+func mustCheck(id string) Check {
+	c, ok := CheckByID(id)
+	if !ok {
+		panic("domain: no check " + id + " in the catalogue")
+	}
+	return c
+}
+
+// seeCheck names checks for the reader where a text points at them: by title and card, not by id, since
+// the reader sees titles. The checks named together are on one card.
+func seeCheck(ids ...string) string {
+	titles := []string{}
+	for _, id := range ids {
+		titles = append(titles, `"`+mustCheck(id).Title+`"`)
+	}
+	out := strings.Join(titles, " and ")
+	if def, ok := FindCardDef(mustCheck(ids[0]).Card); ok {
+		out += " under " + def.Title
+	}
+	return out
+}
+
+// fromRecord, given as a finding's "why", takes the check's own Why from its record. It is not the empty
+// text: a finding that gives no why (the instance summary) stays without one.
+const fromRecord = "\x00why from the record"
+
+// findingBuild is what every card's builder shares (docs/architecture-review-2026-12-09.md, 5.6): the
+// findings so far, the checks that could not run with the note that says why, and what became of each
+// check behind the card. A card's builder embeds it and adds its facts and its checks.
+//
+// Two cards read their checks list a little differently, as they always did: on Backups an Info finding
+// marks its check as a finding too (anyFinding), and on Upkeep a check that found something to act on is
+// a finding even when part of it could not run (findingFirst).
+type findingBuild struct {
+	card     CardID
+	findings []Finding
+	// notes is a check's note: why it was skipped, or (Performance) where it read from. skipped says
+	// which notes are a skip.
+	notes   map[string]string
+	skipped map[string]bool
+
+	anyFinding   bool
+	findingFirst bool
+}
+
+func newFindingBuild(card CardID) findingBuild {
+	return findingBuild{card: card, findings: []Finding{}, notes: map[string]string{}, skipped: map[string]bool{}}
+}
+
+// add adds a finding of a check, ranked 1 to 5 as the scan ranks and timed by the scan's change type.
+// Its title, owner and "then check" come from the check's record, and so does its why when why is
+// fromRecord. The finding is returned so a card can set what only it has (a clock, a second fix); the
+// pointer holds until the next add.
+func (b *findingBuild) add(id string, rank int, changeType, effort, object, finding, why, doThis, evidence, fixID string) *Finding {
+	return b.addAs(id, SeverityFromRank(min(rank, 5)), WhenFromChangeType(changeType), effort, object, finding, why, doThis, evidence, fixID)
+}
+
+// addAs is add for a builder that judges the severity and the when itself.
+func (b *findingBuild) addAs(id string, sev Severity, when, effort, object, finding, why, doThis, evidence, fixID string) *Finding {
+	chk := mustCheck(id)
+	if why == fromRecord {
+		why = chk.Why
+	}
+	b.findings = append(b.findings, Finding{
+		CheckID: id, Title: chk.Title, Severity: sev, Owner: chk.Owner, When: when, Effort: effort, Object: object,
+		Finding: finding, Why: why, DoThis: doThis, ThenCheck: chk.ThenCheck, Evidence: evidence, FixID: fixID,
+	})
+	return &b.findings[len(b.findings)-1]
+}
+
+// find is the first finding of a check, as the findings stand.
+func (b *findingBuild) find(id string) (Finding, bool) {
+	for _, x := range b.findings {
+		if x.CheckID == id {
+			return x, true
+		}
+	}
+	return Finding{}, false
+}
+
+// all are the findings of a check.
+func (b *findingBuild) all(id string) []Finding {
+	out := []Finding{}
+	for _, x := range b.findings {
+		if x.CheckID == id {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+// actionable says whether any of the checks found something to act on.
+func (b *findingBuild) actionable(ids ...string) bool {
+	for _, x := range b.findings {
+		for _, id := range ids {
+			if x.CheckID == id && x.Severity.Actionable() {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// skip marks checks as not run, with the note that says why. A check already skipped keeps its note.
+func (b *findingBuild) skip(note string, ids ...string) {
+	for _, id := range ids {
+		if !b.skipped[id] {
+			b.skipped[id], b.notes[id] = true, note
+		}
+	}
+}
+
+// skipNow marks one check as not run with this note, whatever it said before.
+func (b *findingBuild) skipNow(id, note string) { b.skipped[id], b.notes[id] = true, note }
+
+// skipAll marks every check of the card as not run: nothing could be read.
+func (b *findingBuild) skipAll(note string) {
+	for _, c := range ChecksFor(b.card) {
+		b.skipNow(c.ID, note)
+	}
+}
+
+// checks says what became of each check behind the card, in catalogue order: skipped with its note, a
+// finding when it found something to act on, passed otherwise. A check's note is kept whatever its
+// status. stored, when given, answers for a check whose result is a stored report (the room for CHECKDB,
+// the deadlock report, the blocking history): it gets the status as it stands and says whether it took over.
+func (b *findingBuild) checks(stored func(st CheckStatus) (CheckStatus, bool)) []CheckStatus {
+	out := []CheckStatus{}
+	for _, c := range ChecksFor(b.card) {
+		st := CheckStatus{CheckID: c.ID, Title: c.Title, Status: CheckPassed, Note: b.notes[c.ID]}
+		if stored != nil {
+			if own, ok := stored(st); ok {
+				out = append(out, own)
+				continue
+			}
+		}
+		found := b.actionable(c.ID)
+		if b.anyFinding {
+			_, found = b.find(c.ID)
+		}
+		switch {
+		case b.skipped[c.ID] && !(b.findingFirst && found):
+			st.Status = CheckSkipped
+		case found:
+			st.Status = CheckFinding
+		}
+		out = append(out, st)
 	}
 	return out
 }

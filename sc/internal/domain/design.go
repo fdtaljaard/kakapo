@@ -173,7 +173,6 @@ func idx14Fires(k UnindexedForeignKeyFact) bool { return idx14Large(k) && k.RefD
 // to the application and can be undone). The evidence's caveat: Microsoft Learn,
 // "sys.dm_db_index_operational_stats" (the counts live only as long as the metadata cache object).
 const (
-	idx14Why     = "Every delete from the parent table, and every change to its key, checks this foreign key. Without an index the check reads the whole referencing table and holds its locks while it does (Microsoft Learn, 'Primary and foreign key constraints')."
 	idx14Do      = "Create an index on %s (%s). It does not change how the application works; tell the vendor, so their next upgrade keeps it or adds its own."
 	idx14Caveat  = "Deletes are counted since %s and may be more: SQL Server forgets them when it unloads the table's metadata."
 	idx14Skipped = "Could not read the deletes on the parent tables (sys.dm_db_index_operational_stats): "
@@ -392,7 +391,7 @@ func idx14Findings(f DesignFacts, w DesignWindow) []Finding {
 	sort.SliceStable(keys, func(i, j int) bool {
 		return float64(keys[i].Rows)*float64(keys[i].RefDeletes) > float64(keys[j].Rows)*float64(keys[j].RefDeletes)
 	})
-	chk, _ := CheckByID("IDX14")
+	chk := mustCheck("IDX14")
 	since := designDay(w.Since, f.ServerNow)
 	out := []Finding{}
 	for _, k := range keys {
@@ -406,7 +405,7 @@ func idx14Findings(f DesignFacts, w DesignWindow) []Finding {
 			When: WhenOnline, Effort: EffortQuickWin, Object: QuoteName(k.Schema) + "." + QuoteName(k.Table),
 			Finding: fmt.Sprintf("Deleting from %s (%s since %s) makes SQL Server read the whole of %s (%s) %s: no index on %s %s.",
 				parent, plural(k.RefDeletes, "row", "rows"), since, child, plural(k.Rows, "row", "rows"), idx14Doing(k), child, idx14Columns(k.Columns)),
-			Why:       idx14Why,
+			Why:       chk.Why,
 			DoThis:    fmt.Sprintf(idx14Do, child, plainList(k.Columns)),
 			ThenCheck: chk.ThenCheck,
 			Evidence:  idx14Evidence(k, w),
@@ -500,7 +499,6 @@ const idx04Rank3MB = 50
 // rule of docs/phase5n-contract.md (an index is invisible to the application) and the triage's
 // "disable rather than drop" (PerformanceTriage.sql 510); the merge case: PerformanceTriage.sql 601.
 const (
-	idx04Why       = "Indexes with the same keys do the same job: SQL Server keeps every copy up to date on each insert, update and delete, and stores, backs up and maintains each one."
 	idx04DoOne     = "Disable %s. Queries that used it use %s, which has the same keys and every column. Tell the vendor, so their next upgrade does not create it again."
 	idx04DoMany    = "Disable %s. Queries that used them use the copy named for each, which has the same keys and every column. Tell the vendor, so their next upgrade does not create them again."
 	idx04DoMerge   = "Copy for someone experienced with indexes, or for the vendor."
@@ -816,7 +814,7 @@ func idx04Evidence(g DuplicateGroup, w *DesignWindow) string {
 
 // idx04Findings raises one IDX04 finding per group that fires, in the groups' order.
 func idx04Findings(groups []DuplicateGroup, w *DesignWindow, now time.Time) []Finding {
-	chk, _ := CheckByID("IDX04")
+	chk := mustCheck("IDX04")
 	since := UsageSince(w, now)
 	out := []Finding{}
 	for _, g := range groups {
@@ -841,7 +839,7 @@ func idx04Findings(groups []DuplicateGroup, w *DesignWindow, now time.Time) []Fi
 				andList(mergeNames), table, keyText(g.Keys), other))
 		}
 		x := Finding{CheckID: "IDX04", Title: chk.Title, Owner: chk.Owner, When: WhenOnline, Effort: EffortModerate,
-			Object: QuoteName(g.Schema) + "." + QuoteName(g.Table), Finding: strings.Join(sentences, " "), Why: idx04Why,
+			Object: QuoteName(g.Schema) + "." + QuoteName(g.Table), Finding: strings.Join(sentences, " "), Why: chk.Why,
 			ThenCheck: chk.ThenCheck, Evidence: idx04Evidence(g, w)}
 		rank := 4
 		if g.SafeMB() >= idx04Rank3MB {

@@ -32,7 +32,7 @@ minimum; 4 to 7 can interleave with the first AI tools but are not skipped.
 | 2 | `ARCHITECTURE.md`, this file, SCOPE corrected; decide Share | Done 2026-12-09. Share is out of version 1 (SCOPE section 8) |
 | 3 | The AI's tools as a table and the AI as its own type, with a test that no tool applies a fix | Built 2026-12-09: `ai.Tool`, `service.AI`, `service.AgentReach`, the SDK only in `internal/ai`, loop tests. The request to Anthropic is unchanged (pinned for one ask in `testdata/agent_request.json`); the answer to the browser differs in one place: an ask refused before it starts now carries empty lists of skills, not null |
 | 4 | One card path, the card page as a frame, card reads stored only on change | Built 2026-12-10: `cardRegistry` in `service/cardreg.go` is the one path for the card page and the database page; `screens/card.tsx` is a frame with one kit per card in `web/src/cards`; `store.KeepCardRead` stores a read only when its fingerprint differs from the card's last one. Answers and screens are unchanged (compared before and after on a real server and in mock mode). On the test server five reads of each card stored 15 rows where 30 were stored before: Backups, Upkeep and Design once, Storage twice, Setup and Performance every time, because their findings carry live numbers. What should count as a change is open (section 3) |
-| 5 | Knowledge records and one finding builder, one card at a time | Next |
+| 5 | Knowledge records and one finding builder, one card at a time | Built 2026-12-10: every check's record (`domain.Check`) carries its rule, its why and its sources, one `domain/knowledge_<card>.go` per card, with tests that every check has all three and that the catalogue keeps its order. The five card builders embed one `findingBuild` (`domain/finding.go`); an unknown check id stops at once. Every finding the tests build was compared before and after: the same, except four texts that now name a check by its title instead of its id (one of them, "see SRV06", named a check kakapo does not have: it now points at INS06, which the scan says is the same check). `Check.Text()` renders a record as text and is wired nowhere yet. The sources policy was decided the same day (section 3) |
 | 6 | Finding hand-over text built in Go | |
 | 7 | A safety net: checks on push, mocks for the AI, skills, load and memory clients, one `useAsync` hook | |
 
@@ -49,12 +49,20 @@ From the same review, section 12. Each is a tool over something the service alre
 
 ## 3. Open decisions
 
+Decided 2026-12-10: knowledge is kept as Go records, not YAML files (review section 5.5); step 5 built it.
+
+Decided 2026-12-10: what counts as a source for a check. A Microsoft page only when it was opened and read,
+cited with its address; a published script only when the repo or the reference scripts already name it for
+that check; everything else is kakapo's own, with its reasoning in a sentence. A test in
+`domain/knowledge_test.go` holds every record to it. As built: 107 Microsoft, 32 published, 64 kakapo's own
+across the 91 checks; eight checks rest on kakapo's own reasoning alone (SRV04, CPY01, STO05, IDX01, IDX10,
+STO12, MNT02, CHG02).
+
 | Decision | Why it matters | Recommendation |
 |---|---|---|
 | May the agent replace a skill the user wrote? | Today the same name and scope adds a version marked as the agent's, and nothing flags it. | Allow it and show it, since versions are kept. Not decided. |
-| Knowledge as Go records, or as YAML files (`docs/knowledge-base.md`)? | Step 5 builds one or the other. | Go records with a test that every check has a source (review section 5.5). Not decided. |
 | How far to take SOLID. The owner asked for compliance; the review (section 9) recommends against interfaces over `collect` and `store` and against splitting `Service`, because each adds parts without a second consumer (SCOPE rule 1), and for narrow interfaces only where the AI's tools meet the service. | It decides the shape of steps 3 to 5. SCOPE itself rules out only a DI framework, an ORM and a plugin system. | Follow the review. Not decided: the owner has not answered it. |
-| What counts as a changed card read? Since step 4 a read is stored when anything it stores differs, the evidence included. Setup and Performance findings carry live numbers (megabytes in use, a share of CPU, waits a day), so those two cards still store a row on every read. | It decides how fast the case file grows on the two busiest cards, and what "history" means for them. | Keep it as built until step 5: when a finding is built from a record, its judgement (severity, object, what to do) and its measured numbers can be told apart, and a read can count as changed only when the judgement does. Not decided. |
+| What counts as a changed card read? Since step 4 a read is stored when anything it stores differs, the evidence included. Setup and Performance findings carry live numbers (megabytes in use, a share of CPU, waits a day), so those two cards still store a row on every read. | It decides how fast the case file grows on the two busiest cards, and what "history" means for them. | Now due: step 5 is built, so a finding's judgement (severity, object, what to do) can be told apart from its measured numbers, and a read can count as changed only when the judgement does. Step 5 did not change the fingerprint. Not decided. |
 | Does the six-card grid stay on the database page now that the tree is there? | Open since phase 5x. | Not looked at yet. |
 | Are the mock fixtures' names neutral enough for a public repository (SCOPE rule 4)? | Only the owner can say; none was found in the toolkit. | Not decided. |
 

@@ -571,7 +571,7 @@ func TestIDX10ArchivedTable(t *testing.T) {
 			Options: ArchiveOptions{Database: "Shop", Schema: "dbo", Table: "MailLog", KeepMonths: 12, Action: ArchiveActionArchive,
 				TargetDatabase: "Shop", TargetSchema: "archive", TargetTable: "MailLog", Schedule: "02:30"}}},
 	}
-	b := &storageBuild{f: f, findings: []Finding{}, skipped: map[string]string{}}
+	b := &storageBuild{findingBuild: newFindingBuild(CardStorage), f: f}
 	b.idx10()
 	if len(b.findings) != 4 {
 		t.Fatalf("%d findings", len(b.findings))

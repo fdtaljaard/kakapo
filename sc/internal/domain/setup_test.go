@@ -588,7 +588,7 @@ func TestDBC10(t *testing.T) {
 	f.DB.QueryStore = &q
 	c, fs, _ := runSetup(f)
 	x := one(t, fs, "DBC10")
-	if x.Severity != SeverityLow || x.FixID != "query-store" || x.Why != dbc10Why || x.Evidence != "Storage used: 0 MB of 100 MB." ||
+	if x.Severity != SeverityLow || x.FixID != "query-store" || x.Why != mustCheck("DBC10").Why || x.Evidence != "Storage used: 0 MB of 100 MB." ||
 		x.Finding != "Query Store is off on WarehouseLive, so its query history is lost at every restart." ||
 		!strings.HasPrefix(x.DoThis, "Apply the recommended Query Store settings: ALTER DATABASE [WarehouseLive] SET QUERY_STORE = ON (") {
 		t.Errorf("DBC10 off: %+v", x)
@@ -779,7 +779,7 @@ func TestINS14(t *testing.T) {
 	x := one(t, fs, "INS14")
 	if x.Severity != SeverityMedium || x.Owner != OwnerUs || x.When != WhenDecideFirst || x.FixID != FixReconfigure || x.Object != `SQL01\WMS` ||
 		x.Finding != "1 server setting has a changed value that has not taken effect: cost threshold for parallelism (5 -> 50)." ||
-		x.Why != ins14Why || !strings.HasSuffix(x.DoThis, "(no RECONFIGURE needed): EXEC sp_configure 'cost threshold for parallelism', 5;") ||
+		x.Why != mustCheck("INS14").Why || !strings.HasSuffix(x.DoThis, "(no RECONFIGURE needed): EXEC sp_configure 'cost threshold for parallelism', 5;") ||
 		x.Evidence != "sys.configurations: cost threshold for parallelism: value_in_use 5, value 50." ||
 		statusOf(cs, "INS14").Status != CheckFinding {
 		t.Errorf("INS14 one: %+v", x)
@@ -831,7 +831,7 @@ func TestINS15(t *testing.T) {
 	}
 	for _, n := range []string{"3226", "9999"} {
 		if x := by["Trace flag "+n+" is on; look it up before a restart removes or keeps it."]; x.Severity != SeverityInfo ||
-			x.Why != ins15UnknownWhy || x.Object != n {
+			x.Why != mustCheck("INS15").Why || x.Object != n {
 			t.Errorf("INS15 unknown %s: %+v", n, x)
 		}
 	}
@@ -926,7 +926,7 @@ func TestINS17(t *testing.T) {
 		x.Object != `SQL01\WMS` ||
 		x.Finding != "SQL Server uses 4 of the server's 8 CPUs: the VM shows 8 sockets with 1 core each, and Standard edition uses at most 4 sockets." ||
 		x.DoThis != "Ask the client's IT to change the VM's processors to 1 socket with 8 cores (or 2 sockets with 4 cores each): the same 8 vCPUs, fewer sockets. It needs the VM powered off; nothing changes in SQL Server. "+ins17Check ||
-		x.Why != ins17Why ||
+		x.Why != mustCheck("INS17").Why ||
 		x.Evidence != "Standard Edition (64-bit) 16.0.4255.3. CPUs: 8 (8 sockets with 1 core, virtual machine). Schedulers: 4 online, 4 offline (VISIBLE OFFLINE). Affinity: AUTO. Runnable tasks now: 0 on the 4 online schedulers, so this is lost capacity, not pressure now." ||
 		x.ThenCheck != "Re-run after the change and the restart: INS17 gone, and scheduler_count equals cpu_count in sys.dm_os_sys_info." {
 		t.Errorf("INS17 8 x 1 VM shape: %+v", x)

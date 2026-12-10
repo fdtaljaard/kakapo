@@ -243,14 +243,6 @@ type RowVersioningInputs struct {
 	Records    []DecisionRecord
 }
 
-// rcsiSources are the pages and scripts the decision rests on, as the row shows them.
-var rcsiSources = []string{
-	"Microsoft Learn: Transaction locking and row versioning guide",
-	"Microsoft Learn: Accelerated database recovery",
-	"Microsoft Learn: sys.dm_tran_version_store_space_usage, sys.dm_tran_persistent_version_store_stats",
-	"DarlingData sp_HumanEventsBlockViewer (MIT): You Might Need RCSI",
-}
-
 // rcsiEvidence is what the stored reports say about readers and writers.
 type rcsiEvidence struct {
 	days        int
@@ -309,10 +301,10 @@ func readRCSIEvidence(in RowVersioningInputs) rcsiEvidence {
 // two classes RCSI removes together reach BLK01's Medium, or deadlocks with a reader reach DLK01's
 // Medium for a pair; strongly at their High, with kakapo's session behind it); Not needed now.
 func BuildRowVersioningDecision(in RowVersioningInputs) Decision {
-	chk, _ := CheckByID("DEC01")
+	chk := mustCheck("DEC01")
 	d := Decision{Decision: DecisionRowVersioning, CheckID: chk.ID, Title: chk.Title, Question: chk.Question, ThenCheck: chk.ThenCheck,
 		Found: []DecisionLine{}, DoFirst: []DecisionStep{}, Costs: []DecisionLine{}, Facts: []DecisionLine{}, Actions: []DecisionAction{},
-		Sources: rcsiSources, History: []DecisionRecord{}}
+		Sources: sourceTitles(chk.Sources), History: []DecisionRecord{}}
 	d.History = append(d.History, DescribeRecords(in.Records, in.Now)...)
 	if len(d.History) > 0 {
 		r := d.History[0]

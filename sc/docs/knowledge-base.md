@@ -1,5 +1,9 @@
 # The knowledge base: a proposal for discussion (2026-11-04)
 
+> Superseded 2026-12-10. The format proposed here (YAML files and a loader) was not built: section 5.5 of
+> `docs/architecture-review-2026-12-09.md` replaced it with Go records, one `internal/domain/knowledge_<card>.go`
+> per card. The reasoning below about what a record holds still stands.
+
 Item 1 of `docs/architecture-review.md`. Rule 2 of SCOPE section 1a says every recommendation rests on a
 fact and a source, kept as one body that the app and any AI share. This is what that body looks like, how the
 code uses it, and what it deliberately is not.

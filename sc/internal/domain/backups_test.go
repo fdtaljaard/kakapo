@@ -175,7 +175,7 @@ func TestBackupsFullWithoutLogBackups(t *testing.T) {
 	wantCard(t, c, StatusAmber, "1 thing to do", bak02Never, 1, 0)
 	b2 := findingOf(t, fs, "BAK02")
 	wantFinding(t, b2, SeverityHigh, WhenOnline, EffortQuickWin, bak02Never)
-	if b2.Evidence != "Log file size: 512 MB." || b2.Why != bak02Why || b2.DoThis != bak02Do {
+	if b2.Evidence != "Log file size: 512 MB." || b2.Why != mustCheck("BAK02").Why || b2.DoThis != bak02Do {
 		t.Errorf("BAK02 texts: %+v", b2)
 	}
 	b5 := findingOf(t, fs, "BAK05")
@@ -559,7 +559,7 @@ func TestBackupsNulFulls(t *testing.T) {
 	wantCard(t, c, StatusAmber, "1 thing to do", sentence, 1)
 	b6 := findingOf(t, fs, "BAK06")
 	wantFinding(t, b6, SeverityHigh, WhenOnline, EffortQuickWin, sentence)
-	if b6.Why != bak06Why || b6.DoThis != bak06Do ||
+	if b6.Why != mustCheck("BAK06").Why || b6.DoThis != bak06Do ||
 		b6.Evidence != "Full backups to NUL in 30 days: 2, the last "+last+". Last real full backup: 2026-11-02 22:00. Differentials based on a NUL full are left out of the worst-case data loss (BAK05)." {
 		t.Errorf("BAK06 texts %+v", b6)
 	}
@@ -610,7 +610,7 @@ func TestBackupsDelayedDurability(t *testing.T) {
 		x := findingOf(t, fs, "DBC12")
 		sentence := "WarehouseLive has delayed durability " + c.mode + ": a committed transaction can be lost if SQL Server crashes."
 		if x.Severity != c.want || x.Finding != sentence || x.Owner != OwnerUs || x.When != WhenOnline || x.Effort != EffortQuickWin ||
-			x.Why != dbc12Why || !strings.Contains(x.DoThis, "ALTER DATABASE [WarehouseLive] SET DELAYED_DURABILITY = DISABLED;") ||
+			x.Why != mustCheck("DBC12").Why || !strings.Contains(x.DoThis, "ALTER DATABASE [WarehouseLive] SET DELAYED_DURABILITY = DISABLED;") ||
 			x.Evidence != "delayed_durability = "+c.mode || x.ThenCheck == "" {
 			t.Errorf("%q: %+v", c.mode, x)
 		}

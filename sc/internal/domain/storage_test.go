@@ -798,7 +798,7 @@ func TestStorageIDX10(t *testing.T) {
 	audit, history, integration := got[0], got[1], got[2] // Medium first
 	wantStorageFinding(t, history, SeverityLow, WhenDecideFirst, EffortModerate, "[dbo].[OrderHistory]",
 		"dbo.OrderHistory has 2,000,000 rows (700 MB) and looks like a log or history table; its oldest row is from 2024-01-05 (33 months ago), so nothing seems to remove old rows.")
-	if history.Why != idx10Why || history.DoThis != idx10Do || history.Evidence != "Rows: 2,000,000. Size: 700 MB. Oldest CreatedAt: 2024-01-05 10:22." {
+	if history.Why != mustCheck("IDX10").Why || history.DoThis != idx10Do || history.Evidence != "Rows: 2,000,000. Size: 700 MB. Oldest CreatedAt: 2024-01-05 10:22." {
 		t.Errorf("IDX10 why, do, evidence: %q %q %q", history.Why, history.DoThis, history.Evidence)
 	}
 	wantStorageFinding(t, integration, SeverityLow, WhenDecideFirst, EffortModerate, "[app].[IntegrationLog]",
@@ -1563,7 +1563,7 @@ func TestStorageTMP02Growth(t *testing.T) {
 	_, fs, _ = sbuild(f)
 	got = allOf(fs, "TMP02")
 	if len(got) != 1 || got[0].Severity != SeverityMedium || !strings.HasSuffix(got[0].Finding, tmp02BothFinding) ||
-		got[0].DoThis != tmp02BothDo || !strings.HasSuffix(got[0].Why, tmp02Why) {
+		got[0].DoThis != tmp02BothDo || !strings.HasSuffix(got[0].Why, mustCheck("TMP02").Why) {
 		t.Errorf("both: %+v", got)
 	}
 
@@ -1607,11 +1607,11 @@ func TestStorageIDX06(t *testing.T) {
 	x := got[0]
 	if x.Object != "[dbo].[ImportRows]" || x.Severity != SeverityMedium || x.When != WhenWindow || x.Effort != EffortModerate || x.Owner != OwnerUs ||
 		x.Finding != "[dbo].[ImportRows] has no index at all (a heap with no nonclustered index): 1.4 GB, 13,000,000 rows." ||
-		x.Why != idx06Why+idx06WhyNone || x.DoThis != idx06Do+IDX06NoKeyHint || x.Evidence != "Data 1,434 MB, 13,000,000 rows, no nonclustered index." ||
+		x.Why != mustCheck("IDX06").Why+idx06WhyNone || x.DoThis != idx06Do+IDX06NoKeyHint || x.Evidence != "Data 1,434 MB, 13,000,000 rows, no nonclustered index." ||
 		x.ThenCheck != "Re-run after adding the clustered index: IDX06 gone." {
 		t.Errorf("no index: %+v", x)
 	}
-	if y := got[1]; y.Finding != "[dbo].[Audit] has no clustered index (it is a heap): 40 MB, 1,200,000 rows." || y.Why != idx06Why || y.DoThis != idx06Do ||
+	if y := got[1]; y.Finding != "[dbo].[Audit] has no clustered index (it is a heap): 40 MB, 1,200,000 rows." || y.Why != mustCheck("IDX06").Why || y.DoThis != idx06Do ||
 		y.Evidence != "Data 40 MB, 1,200,000 rows, 2 nonclustered indexes, 12 MB." {
 		t.Errorf("heap with indexes: %+v", y)
 	}

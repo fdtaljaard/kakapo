@@ -418,29 +418,21 @@ var wrk01Do = map[string]string{
 // Texts from 01-QuickScan.sql (WRK02, WRK03, WRK05, WRK06, WRK07) and PerformanceTriage.sql (SRV04,
 // SRV07, ACT01, ACT02, ACT03), verbatim; PRS01's, QRY01's source note and DLK01's in the same voice.
 const (
-	wrk02Why        = "Signal wait is time a query was ready to run but had no free CPU. A high share means the server is short of CPU."
 	wrk02Do         = "Tune the most CPU-expensive queries (QRY01), check MAXDOP and cost threshold (INS04, INS05), and confirm the VM has enough CPU and is not over-committed on its host."
-	wrk03Why        = "Queries that would use this index are scanning more data than they need, which costs CPU, memory and disk reads."
 	wrk03Do         = "Have a developer or DBA review it before creating anything: check whether an existing index can be extended instead, combine overlapping suggestions, and never create them all blindly (each index slows down inserts and updates). If this is a vendor database, check with the vendor. "
 	wrk03DoOnline   = "Create it WITH (ONLINE = ON)."
 	wrk03DoOffline  = "Index creation locks the table on this edition: create it off-peak."
 	wrk05OtherWhy   = "A wait that normally never appears; even a few seconds mean something is wrong."
 	wrk05OtherDo    = "Escalate to a DBA with this wait type and the evidence."
-	wrk06Why        = "In a deadlock two sessions each wait for the other, and SQL Server kills one. The killed one gets an error and its work is rolled back: a failed scan, a failed integration post."
 	wrk06Do         = "The deadlock graphs are in the system_health Extended Events session (SSMS: Management > Extended Events > Sessions > system_health > package0.event_file, filter on xml_deadlock_report). Group them by the two procedures involved: the fix is usually an index, or the order in which the code touches the tables."
 	wrk07Why        = "An idle session with an open transaction keeps its locks until it commits, which may be never. Everything that touches those rows waits. Implicit transactions come from a connection setting (ODBC, JDBC, some ERP components), not from the code."
 	wrk07Do         = "Find the program and host in the evidence and raise it with the vendor or developer: the connection should commit, or switch off IMPLICIT_TRANSACTIONS. Do not kill the sessions without knowing what they do."
-	srv04Why        = "Not every slowness comes from this database. Other systems on the same server compete for the same CPU, memory and disk."
 	srv04DoOther    = "Measure before accepting or rejecting blame: look at the busiest other databases below, and ask their owners what runs there during working hours (reports, monitoring tools reading whole tables, web shops)."
 	srv04DoMine     = "This database is the main user of the server's CPU, so its own queries are the place to look (ACT03)."
 	srv04DoNone     = "No other database stands out. See the busiest databases below."
-	srv07Why        = "Compiling a plan costs CPU before the query even starts. Code that builds SQL with the values typed in compiles for every value; SQL Server should reuse one plan per query shape."
 	srv07Do         = "ACT03 shows which queries arrive as many separate statements: that code should pass values as parameters. Until then, optimize for ad hoc workloads (SRV06) limits the memory cost but not the CPU cost."
-	act01Why        = "Blocked users see the application hang. A blocker that is \"sleeping\" with an open transaction is usually a forgotten transaction in an application or an SSMS window."
 	act01Do         = "Find out what the blocking session is doing and who owns it before acting. Do not kill sessions without checking: rolling back can take as long again."
-	act02Why        = "An open transaction keeps its locks, which blocks other users, and stops the log from being emptied so it keeps growing."
 	act02Do         = "Ask the owner of the session or program to commit or close it. A sleeping session with an open transaction is usually a bug in the application or a forgotten SSMS window."
-	qry01Why        = "A handful of queries usually cause most of the load. Many page reads per run means the query reads far more data than it returns."
 	qry01Do         = "Give this to someone who can read execution plans. Do not add an index for each query: check IDX02 first, as this table may already have too many."
 	qry01SpillDo    = " A spill means the memory estimate was wrong: stale statistics (MNT04) or a bad row estimate; update statistics first."
 	qry01GrantDo    = " An oversized grant blocks other queries' memory (PRS01, RESOURCE_SEMAPHORE): the estimate is too high, usually a stale statistic or a wide SELECT."
@@ -449,7 +441,6 @@ const (
 	act01RCSIOff    = " If the blocking keeps coming back, the lasting fixes are an index so each statement touches fewer rows, shorter transactions, or READ COMMITTED SNAPSHOT: see Decisions at the top of the page."
 	qry01RCSIOff    = " For the blocking: an index so it touches fewer rows, or READ COMMITTED SNAPSHOT: see Decisions at the top of the page."
 	rcsiOn          = " The database already has READ COMMITTED SNAPSHOT, so this blocking is writers against writers or a lock hint; the fix is in the code or the index."
-	prs02Why        = "Each one is a query that failed: the user saw an error or a timeout, and the work was not done."
 	prs02Do         = "Find the queries with the largest memory grants (PRS01's evidence while it happens, QRY01's memory grant warning) and fix their estimates; then check max server memory (INS02)."
 	wrk08OtherWhy   = "Everything SQL Server does waits behind them: CPU those programs use is CPU no query can have, and nothing inside SQL Server can tune it."
 	wrk08OtherDo    = "Find what else runs on the database server. The usual suspects: the application's own services or other services installed on it, antivirus scanning the data and log files, a web shop, backup software. Move them to another machine, or exclude the SQL Server data, log and backup files from antivirus scanning."
@@ -493,19 +484,19 @@ func RestartNote(hours int) string {
 // lastBlocking is the last stored blocking history, or nil; it decides only BLK01's line the same way.
 func BuildPerformanceCard(f PerformanceFacts, def CardDef, lastDeadlocks *DeadlockReport, lastBlocking *BlockingHistory) (Card, []Finding, []CheckStatus) {
 	c := Card{ID: def.ID, Title: def.Title, Question: def.Question, Facts: []Fact{}}
-	b := &perfBuild{f: f, findings: []Finding{}, notes: map[string]string{}, skipped: map[string]bool{}}
+	b := &perfBuild{findingBuild: newFindingBuild(CardPerformance), f: f}
 
 	switch {
 	case f.Error != "":
 		note := perfNotRead + f.Error
 		c.Status, c.StatusText, c.Note = StatusGrey, "Could not be read", note
-		b.skipAll(def.ID, note)
-		return c, b.findings, b.checks(def.ID, nil, nil)
+		b.skipAll(note)
+		return c, b.findings, b.checks(nil)
 	case f.State != "ONLINE":
 		note := fmt.Sprintf("%s is %s, not online, so its performance was not checked.", f.Database, f.State)
 		c.Status, c.StatusText, c.Note = StatusGrey, "Could not be read", note
-		b.skipAll(def.ID, note)
-		return c, b.findings, b.checks(def.ID, nil, nil)
+		b.skipAll(note)
+		return c, b.findings, b.checks(nil)
 	}
 
 	b.live()
@@ -531,7 +522,7 @@ func BuildPerformanceCard(f PerformanceFacts, def CardDef, lastDeadlocks *Deadlo
 	b.skip(Dlk01NotRun, "DLK01")
 	b.skip(Blk01NotRun, "BLK01")
 	RankFindings(b.findings)
-	checks := b.checks(def.ID, lastDeadlocks, lastBlocking)
+	checks := b.checks(storedReports(lastDeadlocks, lastBlocking))
 
 	if f.WaitsError != "" {
 		// Without the waits the card cannot answer its question. The other checks still ran, and
@@ -583,7 +574,7 @@ func BuildPerformanceCard(f PerformanceFacts, def CardDef, lastDeadlocks *Deadlo
 // the one function the card calls too (docs/phase5i-contract.md, section 3), so the load strip's minute
 // refresh and the card never disagree.
 func LiveFindings(f PerformanceFacts) []Finding {
-	b := &perfBuild{f: f, findings: []Finding{}, notes: map[string]string{}, skipped: map[string]bool{}}
+	b := &perfBuild{findingBuild: newFindingBuild(CardPerformance), f: f}
 	b.live()
 	RankFindings(b.findings)
 	return b.findings
@@ -595,54 +586,23 @@ func (b *perfBuild) live() {
 	b.act01()
 }
 
+// perfBuild builds the Performance card's findings. Its findings are timed by the card itself, and
+// each may carry a clock.
 type perfBuild struct {
-	f        PerformanceFacts
-	findings []Finding
-	notes    map[string]string // a check's note: why it was skipped, or where it read from
-	skipped  map[string]bool
+	findingBuild
+	f PerformanceFacts
 }
 
 func (b *perfBuild) add(id string, sev Severity, when, effort, clock, object, finding, why, doThis, evidence string) {
-	chk, _ := CheckByID(id)
-	b.findings = append(b.findings, Finding{
-		CheckID: id, Title: chk.Title, Severity: sev, Owner: chk.Owner, When: when, Effort: effort, Object: object,
-		Finding: finding, Why: why, DoThis: doThis, ThenCheck: chk.ThenCheck, Evidence: evidence, Clock: clock,
-	})
+	b.addAs(id, sev, when, effort, object, finding, why, doThis, evidence, "").Clock = clock
 }
 
-func (b *perfBuild) all(id string) []Finding {
-	out := []Finding{}
-	for _, x := range b.findings {
-		if x.CheckID == id {
-			out = append(out, x)
-		}
-	}
-	return out
-}
-
-func (b *perfBuild) skip(note string, ids ...string) {
-	for _, id := range ids {
-		if !b.skipped[id] {
-			b.skipped[id], b.notes[id] = true, note
-		}
-	}
-}
-
-func (b *perfBuild) skipAll(card CardID, note string) {
-	for _, c := range ChecksFor(card) {
-		b.skipped[c.ID], b.notes[c.ID] = true, note
-	}
-}
-
-// checks says what became of each check: a finding when it found something to act on, skipped
-// with its note, passed otherwise; a note that is not a skip reason (QRY01's source, PRS01's
-// partial read) is kept on any status. DLK01 and BLK01 follow their last stored report when there is one.
-func (b *perfBuild) checks(card CardID, last *DeadlockReport, blocking *BlockingHistory) []CheckStatus {
-	out := []CheckStatus{}
-	for _, c := range ChecksFor(card) {
-		st := CheckStatus{CheckID: c.ID, Title: c.Title, Status: CheckPassed, Note: b.notes[c.ID]}
+// storedReports answers for the two checks whose result is a stored report: DLK01 and BLK01 follow their
+// last report when there is one and the check itself did not run on this read.
+func storedReports(last *DeadlockReport, blocking *BlockingHistory) func(CheckStatus) (CheckStatus, bool) {
+	return func(st CheckStatus) (CheckStatus, bool) {
 		switch {
-		case c.ID == "DLK01" && last != nil && b.notes[c.ID] == Dlk01NotRun:
+		case st.CheckID == "DLK01" && last != nil && st.Note == Dlk01NotRun:
 			st.Note = ""
 			for _, x := range last.Findings {
 				if x.Severity.Actionable() {
@@ -652,20 +612,12 @@ func (b *perfBuild) checks(card CardID, last *DeadlockReport, blocking *Blocking
 			if st.Status == CheckPassed {
 				st.Note = fmt.Sprintf("No deadlocks in this database in the last %d days.", last.Days)
 			}
-		case c.ID == "BLK01" && blocking != nil && b.notes[c.ID] == Blk01NotRun:
-			st = blk01Check(st, blocking)
-		case b.skipped[c.ID]:
-			st.Status = CheckSkipped
-		default:
-			for _, x := range b.findings {
-				if x.CheckID == c.ID && x.Severity.Actionable() {
-					st.Status = CheckFinding
-				}
-			}
+			return st, true
+		case st.CheckID == "BLK01" && blocking != nil && st.Note == Blk01NotRun:
+			return blk01Check(st, blocking), true
 		}
-		out = append(out, st)
+		return st, false
 	}
-	return out
 }
 
 // timesText is how often, in words: "once", "twice", "3 times".
@@ -741,7 +693,7 @@ func (f PerformanceFacts) prs01Signals() []prs01Signal {
 // prs01OfflineRef points the evidence at INS17 when schedulers are offline and nobody chose them.
 func prs01OfflineRef(s *SchedulerLoad) string {
 	if s.OfflineSchedulers > 0 && !s.AffinityManual {
-		return " (see INS17)"
+		return " (see " + seeCheck("INS17") + ")"
 	}
 	return ""
 }
@@ -815,7 +767,7 @@ func (b *perfBuild) prs02() {
 	}
 	b.add("PRS02", sev, WhenDecideFirst, EffortModerate, ClockSinceRestart, f.ServerName,
 		fmt.Sprintf("%s queries gave up waiting for memory since the restart (error 8645).", n0int(g.Timeouts)),
-		prs02Why, prs02Do,
+		fromRecord, prs02Do,
 		fmt.Sprintf("Memory grant timeouts since %s: %s. Right now: %s waiting for memory, %s granted; %s forced grants since restart.",
 			sqlTime(f.StartedAt), n0int(g.Timeouts), n0int(g.Waiting), n0int(g.Granted), n0int(g.Forced)))
 }
@@ -858,7 +810,7 @@ func (b *perfBuild) act01() {
 		}
 		b.add("ACT01", sev, WhenNone, EffortNone, ClockNow, object,
 			fmt.Sprintf("Session %d (%s on %s) is blocking %d session(s)%s; the longest has waited %d s.", x.Session, orQ(x.Login), orQ(x.Host), x.Blocked, self, x.LongestSec),
-			act01Why, do,
+			fromRecord, do,
 			left(fmt.Sprintf("Program: %s. Status: %s. Open transactions: %d. Last statement: %s", orQ(x.Program), x.Status, x.OpenTran, last), 4000))
 	}
 }
@@ -917,7 +869,7 @@ func (b *perfBuild) act02() {
 		}
 		b.add("ACT02", sev, WhenNone, EffortNone, ClockNow, fmt.Sprintf("Session %d", x.Session),
 			fmt.Sprintf("Session %d (%s on %s) has had a transaction open for %d minutes%s", x.Session, orQ(x.Login), orQ(x.Host), x.Minutes, tail),
-			act02Why, act02Do,
+			fromRecord, act02Do,
 			left(fmt.Sprintf("Program: %s. Started: %s. Log used: %s MB. Last statement: %s", orQ(x.Program), x.Started.Format("2006-01-02 15:04:05"),
 				n1(float64(x.LogBytes)/1048576), last), 4000))
 	}
@@ -1078,7 +1030,7 @@ func (b *perfBuild) wrk02() {
 		return
 	}
 	b.add("WRK02", SeverityMedium, WhenDecideFirst, EffortModerate, ClockSinceRestart, f.ServerName,
-		fmt.Sprintf("Queries spend %d%% of their waiting time queuing for a CPU.", pct), wrk02Why, wrk02Do,
+		fmt.Sprintf("Queries spend %d%% of their waiting time queuing for a CPU.", pct), fromRecord, wrk02Do,
 		fmt.Sprintf("Signal wait %d s of %d s total wait.", signal/1000, total/1000))
 }
 
@@ -1192,7 +1144,7 @@ func (b *perfBuild) wrk03() {
 		}
 		b.add("WRK03", sev, when, EffortModerate, ClockSinceRestart, x.Statement,
 			fmt.Sprintf("SQL Server suggests an index on %s (estimated %d%% faster for %d queries).", x.Statement, int(x.Impact), x.Uses),
-			wrk03Why, do,
+			fromRecord, do,
 			left("Equality: "+orDash(x.Equality)+"; inequality: "+orDash(x.Inequality)+"; include: "+orDash(x.Included)+"; last wanted: "+last+".", 4000))
 		b.findings[len(b.findings)-1].FixID = FixCreateIndex
 	}
@@ -1304,7 +1256,7 @@ func (b *perfBuild) wrk06() {
 	}
 	b.add("WRK06", sev, when, effort, ClockSinceRestart, f.ServerName,
 		fmt.Sprintf("%s deadlock(s) since the last restart (%s a day).", n0int(f.Deadlocks), n1(perDay)),
-		wrk06Why, wrk06Do, "Counter since "+sqlTime(f.StartedAt)+".")
+		fromRecord, wrk06Do, "Counter since "+sqlTime(f.StartedAt)+".")
 }
 
 // wrk08: the CPU over the last four hours from the scheduler monitor ring buffer; Medium when
@@ -1392,7 +1344,7 @@ func (b *perfBuild) srv07() {
 	}
 	b.add("SRV07", sev, WhenDecideFirst, EffortModerate, ClockSinceRestart, f.ServerName,
 		fmt.Sprintf("%s%% of all batches compile a new plan (%s compiles a second).", n0(pct), n1(float64(f.Compiles)/(float64(f.UptimeHours)*3600+1))),
-		srv07Why, srv07Do,
+		fromRecord, srv07Do,
 		fmt.Sprintf("Since restart: %s batches, %s compiles, %s recompiles.", n0int(f.Batches), n0int(f.Compiles), n0int(f.Recompiles)))
 }
 
@@ -1477,7 +1429,7 @@ func (b *perfBuild) srv04() {
 		}
 		parts = append(parts, p+n1(float64(x.ReadBytes)/1073741824)+" GB read")
 	}
-	b.add("SRV04", sev, WhenNone, EffortNone, ClockSinceRestart, f.Database, finding, srv04Why, do,
+	b.add("SRV04", sev, WhenNone, EffortNone, ClockSinceRestart, f.Database, finding, fromRecord, do,
 		left("CPU share from plans still in cache; disk reads from file statistics. Busiest: "+strings.Join(parts, "; "), 4000))
 }
 
@@ -1734,7 +1686,7 @@ func (b *perfBuild) qry01() {
 			do += " Also ask whether it needs to run this often (a job or integration polling on a timer?)."
 		}
 		if q.Variants >= 50 {
-			do += " The code should pass values as parameters so SQL Server reuses one plan (see SRV06)."
+			do += " The code should pass values as parameters so SQL Server reuses one plan (see " + seeCheck("INS06") + ")."
 		}
 		if conversion != "" {
 			do += " Implicit conversion: usually a variable, parameter or join column whose type differs from the column it is compared with."
@@ -1802,7 +1754,7 @@ func (b *perfBuild) qry01() {
 		if object == "" {
 			object = f.Database
 		}
-		b.add("QRY01", sev, WhenDecideFirst, EffortModerate, clock, object, s, qry01Why, do, ev)
+		b.add("QRY01", sev, WhenDecideFirst, EffortModerate, clock, object, s, fromRecord, do, ev)
 		// The archive fix, as IDX10's finding carries it: only for a table with a date column.
 		if archiveFirst && archive.DateCol != "" && faster == "" {
 			b.findings[len(b.findings)-1].FixID = FixArchiveTable

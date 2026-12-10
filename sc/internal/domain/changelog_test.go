@@ -129,7 +129,7 @@ func TestCHG02(t *testing.T) {
 		state string
 		fires bool
 	}{{true, ChangeLogAbsent, true}, {false, ChangeLogAbsent, false}, {true, ChangeLogPresent, false}, {true, "", false}} {
-		b := &upkeepBuild{f: UpkeepFacts{ServerName: "SQL1", KakapoActed: c.acted, ChangeLog: c.state}, findings: []Finding{}, skipped: map[string]string{}}
+		b := &upkeepBuild{findingBuild: newFindingBuild(CardUpkeep), f: UpkeepFacts{ServerName: "SQL1", KakapoActed: c.acted, ChangeLog: c.state}}
 		b.chg02()
 		if (len(b.findings) == 1) != c.fires {
 			t.Fatalf("%+v: %+v", c, b.findings)

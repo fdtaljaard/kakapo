@@ -114,12 +114,12 @@ type DiskTrend struct {
 func (b *storageBuild) sto12() {
 	t := b.trend
 	if t == nil {
-		b.skipped["STO12"] = sto12NeedsPair + "."
+		b.skipNow("STO12", sto12NeedsPair+".")
 		return
 	}
 	span := t.NewestAt.Sub(t.OldestAt)
 	if span < 24*time.Hour {
-		b.skipped["STO12"] = fmt.Sprintf("%s; the first was kept %s.", sto12NeedsPair, utcText(t.OldestAt))
+		b.skipNow("STO12", fmt.Sprintf("%s; the first was kept %s.", sto12NeedsPair, utcText(t.OldestAt)))
 		return
 	}
 	days := span.Hours() / 24
@@ -129,7 +129,7 @@ func (b *storageBuild) sto12() {
 		n0int(t.NewestFreeMB), utcText(t.NewestAt))
 	if rate <= 0 {
 		b.add("STO12", 5, "Planned", EffortModerate, t.Volume,
-			fmt.Sprintf("%s has not lost free space over the last %d days.", t.Volume, nDays), sto12Why, sto12Do,
+			fmt.Sprintf("%s has not lost free space over the last %d days.", t.Volume, nDays), fromRecord, sto12Do,
 			fmt.Sprintf("%s freed per day over %d days. %s", rateText(-rate), nDays, evidence))
 		return
 	}
@@ -146,7 +146,7 @@ func (b *storageBuild) sto12() {
 	if rank == 5 {
 		evidence = fmt.Sprintf("At %s/day, full in about %d days. %s", rateText(rate), leftDays, evidence)
 	}
-	b.add("STO12", rank, "Planned", EffortModerate, t.Volume, finding, sto12Why, sto12Do, evidence)
+	b.add("STO12", rank, "Planned", EffortModerate, t.Volume, finding, fromRecord, sto12Do, evidence)
 }
 
 // sto12Days is the days left STO12 found, when it fires.

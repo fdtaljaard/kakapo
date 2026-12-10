@@ -381,24 +381,24 @@ const (
 // what became of each check behind it, in catalogue order.
 func BuildSetupCard(f SetupFacts, def CardDef) (Card, []Finding, []CheckStatus) {
 	c := Card{ID: def.ID, Title: def.Title, Question: def.Question, Facts: []Fact{}}
-	b := &setupBuild{f: f, findings: []Finding{}, skipped: map[string]string{}}
+	b := &setupBuild{findingBuild: newFindingBuild(def.ID), f: f}
 
 	switch {
 	case f.Error != "":
 		c.Status, c.StatusText, c.Note = StatusGrey, "Could not be read", f.Error
-		b.skipAll(def.ID, f.Error)
-		return c, b.findings, b.checks(def.ID)
+		b.skipAll(f.Error)
+		return c, b.findings, b.checks(nil)
 	case f.State != "ONLINE":
 		note := fmt.Sprintf("%s is %s, not online, so its setup was not checked.", f.Database, f.State)
 		c.Status, c.StatusText, c.Note = StatusGrey, "Could not be read", note
-		b.skipAll(def.ID, note)
-		return c, b.findings, b.checks(def.ID)
+		b.skipAll(note)
+		return c, b.findings, b.checks(nil)
 	}
 
 	b.instanceChecks()
 	b.databaseChecks()
 	RankFindings(b.findings)
-	checks := b.checks(def.ID)
+	checks := b.checks(nil)
 
 	actionable, critical, clientIT, fixable := 0, false, 0, 0
 	for _, x := range b.findings {
@@ -435,19 +435,10 @@ func BuildSetupCard(f SetupFacts, def CardDef) (Card, []Finding, []CheckStatus) 
 	return c, b.findings, checks
 }
 
+// setupBuild builds the Setup card's findings.
 type setupBuild struct {
-	f        SetupFacts
-	findings []Finding
-	skipped  map[string]string
-}
-
-func (b *setupBuild) add(id string, rank int, changeType, effort, object, finding, why, doThis, evidence, fixID string) {
-	chk, _ := CheckByID(id)
-	b.findings = append(b.findings, Finding{
-		CheckID: id, Title: chk.Title, Severity: SeverityFromRank(min(rank, 5)), Owner: chk.Owner,
-		When: WhenFromChangeType(changeType), Effort: effort, Object: object,
-		Finding: finding, Why: why, DoThis: doThis, ThenCheck: chk.ThenCheck, Evidence: evidence, FixID: fixID,
-	})
+	findingBuild
+	f SetupFacts
 }
 
 // ins adds an instance finding: its object is @@SERVERNAME.
@@ -464,57 +455,6 @@ func (b *setupBuild) dbc(id string, rank int, changeType, effort, finding, why, 
 	b.add(id, rank, changeType, effort, b.f.Database, finding, why, doThis, evidence, fixID)
 }
 
-func (b *setupBuild) all(id string) []Finding {
-	out := []Finding{}
-	for _, x := range b.findings {
-		if x.CheckID == id {
-			out = append(out, x)
-		}
-	}
-	return out
-}
-
-func (b *setupBuild) actionable(ids ...string) bool {
-	for _, id := range ids {
-		for _, x := range b.all(id) {
-			if x.Severity.Actionable() {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func (b *setupBuild) skip(note string, ids ...string) {
-	for _, id := range ids {
-		if _, ok := b.skipped[id]; !ok {
-			b.skipped[id] = note
-		}
-	}
-}
-
-func (b *setupBuild) skipAll(card CardID, note string) {
-	for _, c := range ChecksFor(card) {
-		b.skipped[c.ID] = note
-	}
-}
-
-// checks says what became of each check: skipped with its note, a finding when it found
-// something to act on, passed otherwise (an Info finding is information, not a problem).
-func (b *setupBuild) checks(card CardID) []CheckStatus {
-	out := []CheckStatus{}
-	for _, c := range ChecksFor(card) {
-		st := CheckStatus{CheckID: c.ID, Title: c.Title, Status: CheckPassed}
-		if note, ok := b.skipped[c.ID]; ok {
-			st.Status, st.Note = CheckSkipped, note
-		} else if b.actionable(c.ID) {
-			st.Status = CheckFinding
-		}
-		out = append(out, st)
-	}
-	return out
-}
-
 // Texts from 01-QuickScan.sql section 1 and section 8, verbatim.
 const (
 	ins01OutWhy    = "Unsupported versions get no security or bug fixes, and newer versions bring built-in performance improvements."
@@ -522,30 +462,18 @@ const (
 	ins01BehindWhy = "Cumulative updates fix bugs, including performance problems in the optimizer and Query Store. They are cumulative: only the latest one needs installing."
 	ins01BehindDo  = "Install the latest cumulative update in a maintenance window (it restarts SQL Server), on a test server first. Download from https://aka.ms/sqlserverupdates."
 	ins01NewerDo   = "This version is newer than the build table in this script: refresh the table from the First Responder Kit."
-	ins02Why       = "SQL Server will take almost all the RAM on the server and starve Windows and other services. This causes paging and sudden slowdowns."
-	ins03LowWhy    = "Windows needs memory of its own. When it runs short it pages SQL Server memory to disk, which makes everything slow."
 	ins03OthersWhy = "Other programs on this server (Windows, reporting services, the application's own services) need memory too. If SQL Server grows to its cap, Windows runs short and pages memory to disk, which makes everything slow."
 	ins03HalfWhy   = "Memory is the cheapest way to avoid disk reads. If nothing else runs on this server, the unused RAM is wasted."
-	ins04ZeroWhy   = "A single large query can occupy every CPU and make other users wait. Microsoft recommends capping this on servers with more than 8 CPUs."
 	ins04AboveWhy  = "Very wide parallel queries rarely run faster and take CPUs away from other users."
 	ins04OneWhy    = "Fine if the application vendor requires it. Otherwise large reports, index rebuilds and CHECKDB run slower than they could."
-	ins05Why       = "Even small, cheap queries go parallel, which wastes CPU and shows up as CXPACKET waits. The default dates from the 1990s."
 	ins05Do        = "Start at 50 and adjust later: EXEC sp_configure 'cost threshold for parallelism', 50; RECONFIGURE;"
-	ins06Why       = "Queries that run only once still store a full plan in memory. That memory could be caching data instead."
 	ins06Do        = "EXEC sp_configure 'show advanced options', 1; RECONFIGURE; EXEC sp_configure 'optimize for ad hoc workloads', 1; RECONFIGURE;"
-	ins07Why       = "Every data file growth and every restore has to write zeros over the new space first. Growths pause activity and restores take much longer."
 	ins07Do        = "Give the SQL Server service account the Windows right \"Perform volume maintenance tasks\" (Local Security Policy > User Rights Assignment), then restart the SQL Server service in a maintenance window."
-	ins08Why       = "Without it, Windows can push SQL Server memory out to the page file under pressure, causing sudden severe slowdowns."
 	ins08Do        = "Only after max server memory is set correctly (INS02/INS03): give the service account the Windows right \"Lock pages in memory\", then restart SQL Server in a maintenance window."
-	ins09Why       = "It raises SQL Server above Windows itself, which can starve the operating system and cause instability. Microsoft deprecated it."
 	ins09Do        = "EXEC sp_configure 'show advanced options', 1; RECONFIGURE; EXEC sp_configure 'priority boost', 0; RECONFIGURE;  Then restart SQL Server in a maintenance window."
-	ins10Why       = "Compressed backups are usually 50-80% smaller and finish faster, which means less disk I/O during backup windows. Ignore if a third-party tool takes the backups."
 	ins10Do        = "EXEC sp_configure 'backup compression default', 1; RECONFIGURE;"
-	ins11Why       = "Every new or rebuilt index leaves empty space in each page, so indexes are bigger and reads are slower across all databases."
 	ins11Do        = "Set it back to 0 and use a lower fill factor only on specific indexes with proven page-split problems: EXEC sp_configure 'fill factor (%)', 0; RECONFIGURE;  (takes effect after a restart)."
-	ins12Why       = "When Windows runs short, SQL Server gives memory back and reads from disk instead, or Windows pages SQL Server out. Either way everything slows down suddenly, and nothing inside SQL Server shows why."
 	ins12Do        = "Lower max server memory (INS02/INS03) if SQL Server takes too much, or find what else on this server uses the memory (another instance, SSRS, antivirus, a web application). On a VM, ask the host administrator whether memory is over-committed or ballooned."
-	ins13Why       = "Balanced lets Windows slow the CPUs down when it thinks the server is idle, and it is slow to speed them up again. CPU-bound queries run measurably slower."
 	ins13Do        = "Set the plan to High performance: Control Panel > Power Options, or from an administrator prompt: powercfg /setactive 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c. On a VM, also check the host's power settings."
 )
 
@@ -656,7 +584,7 @@ func (b *setupBuild) ins02and03() {
 			do = fmt.Sprintf("Leave room for Windows and the other programs on this server (they use %d MB now): EXEC sp_configure 'show advanced options', 1; RECONFIGURE; EXEC sp_configure 'max server memory (MB)', %d; RECONFIGURE;", other, suggested)
 		}
 		b.ins("INS02", rank, "Online", EffortQuickWin,
-			"Max server memory is not set (still on the default of unlimited).", ins02Why, do,
+			"Max server memory is not set (still on the default of unlimited).", fromRecord, do,
 			fmt.Sprintf("Physical memory: %d MB. Max server memory: unlimited.", f.PhysicalMB)+otherSaid, fix)
 		return
 	}
@@ -664,7 +592,7 @@ func (b *setupBuild) ins02and03() {
 	lowDo := fmt.Sprintf("Lower max server memory to about %d MB: EXEC sp_configure 'max server memory (MB)', %d; RECONFIGURE;", suggested, suggested)
 	switch {
 	case f.PhysicalMB-f.MaxServerMemoryMB < 2048 || float64(f.MaxServerMemoryMB) > float64(f.PhysicalMB)*0.95:
-		b.ins("INS03", 3, "Online", EffortQuickWin, "Max server memory leaves too little memory for the operating system.", ins03LowWhy,
+		b.ins("INS03", 3, "Online", EffortQuickWin, "Max server memory leaves too little memory for the operating system.", fromRecord,
 			lowDo, evidence, fix)
 	// With SQL Server at its cap and the other programs as they are now, Windows would keep under
 	// MemoryCapHeadroomMB free (the Memory screen's signal; Express is capped by its edition).
@@ -692,7 +620,7 @@ func (b *setupBuild) ins04() {
 	switch {
 	case f.MaxDop == 0 && f.CPUCount > 8:
 		b.ins("INS04", 3, "Online", EffortQuickWin, fmt.Sprintf("MAXDOP is 0, so one query can use all %d CPUs.", f.CPUCount),
-			ins04ZeroWhy, do, evidence, fix)
+			fromRecord, do, evidence, fix)
 	case f.MaxDop > sug && sug > 0:
 		b.ins("INS04", 4, "Online", EffortQuickWin, fmt.Sprintf("MAXDOP is %d, above the recommended %d.", f.MaxDop, sug),
 			ins04AboveWhy, do, evidence, fix)
@@ -707,7 +635,7 @@ func (b *setupBuild) ins04() {
 func (b *setupBuild) ins05() {
 	f := b.f
 	if f.CostThreshold <= 5 && f.MaxDop != 1 && f.CPUCount > 1 {
-		b.ins("INS05", 3, "Online", EffortQuickWin, "Cost threshold for parallelism is still the default of 5.", ins05Why, ins05Do,
+		b.ins("INS05", 3, "Online", EffortQuickWin, "Cost threshold for parallelism is still the default of 5.", fromRecord, ins05Do,
 			fmt.Sprintf("Current value: %d.", f.CostThreshold), "cost-threshold")
 	}
 }
@@ -722,7 +650,7 @@ func (b *setupBuild) ins06() {
 	if f.SingleUseMB >= 100 && f.SingleUseMB > f.PlanCacheMB*0.25 {
 		rank = 3
 	}
-	b.ins("INS06", rank, "Online", EffortQuickWin, "Optimize for ad hoc workloads is off.", ins06Why, ins06Do,
+	b.ins("INS06", rank, "Online", EffortQuickWin, "Optimize for ad hoc workloads is off.", fromRecord, ins06Do,
 		fmt.Sprintf("Single-use plans: %.1f MB of %.1f MB plan cache.", f.SingleUseMB, f.PlanCacheMB), "optimize-adhoc")
 }
 
@@ -737,7 +665,7 @@ func (b *setupBuild) ins07() {
 			doThis = strings.Replace(ins07Do, "the SQL Server service account", "the SQL Server service account, "+a+",", 1)
 			evidence += ". Service account: " + a + "."
 		}
-		b.ins("INS07", 3, "Offline", EffortQuickWin, "Instant file initialization is off.", ins07Why, doThis, evidence, "")
+		b.ins("INS07", 3, "Offline", EffortQuickWin, "Instant file initialization is off.", fromRecord, doThis, evidence, "")
 	}
 }
 
@@ -748,21 +676,21 @@ func (b *setupBuild) ins08() {
 	case f.MemoryModel == nil:
 		b.skip(ins08Skipped, "INS08")
 	case *f.MemoryModel == "CONVENTIONAL" && f.PhysicalMB >= 65536 && !f.IsExpress():
-		b.ins("INS08", 4, "Offline", EffortQuickWin, "Lock pages in memory is not enabled on a large-memory server.", ins08Why, ins08Do,
+		b.ins("INS08", 4, "Offline", EffortQuickWin, "Lock pages in memory is not enabled on a large-memory server.", fromRecord, ins08Do,
 			fmt.Sprintf("Memory model: %s. Physical memory: %d GB.", *f.MemoryModel, f.PhysicalMB/1024), "")
 	}
 }
 
 func (b *setupBuild) ins09() {
 	if b.f.PriorityBoost == 1 {
-		b.ins("INS09", 2, "Offline", EffortQuickWin, "SQL Server runs at a raised Windows priority (priority boost is on).", ins09Why, ins09Do, "priority boost = 1", "")
+		b.ins("INS09", 2, "Offline", EffortQuickWin, "SQL Server runs at a raised Windows priority (priority boost is on).", fromRecord, ins09Do, "priority boost = 1", "")
 	}
 }
 
 func (b *setupBuild) ins10() {
 	f := b.f
 	if f.BackupCompression == 0 && (f.EngineEdition == 2 || f.EngineEdition == 3 || f.EngineEdition == 8) {
-		b.ins("INS10", 4, "Online", EffortQuickWin, "Backup compression is not the default.", ins10Why, ins10Do,
+		b.ins("INS10", 4, "Online", EffortQuickWin, "Backup compression is not the default.", fromRecord, ins10Do,
 			"backup compression default = 0", "backup-compression")
 	}
 }
@@ -770,7 +698,7 @@ func (b *setupBuild) ins10() {
 func (b *setupBuild) ins11() {
 	f := b.f
 	if f.FillFactor != 0 && f.FillFactor != 100 {
-		b.ins("INS11", 4, "Offline", EffortModerate, fmt.Sprintf("Server-wide fill factor is %d%%.", f.FillFactor), ins11Why, ins11Do,
+		b.ins("INS11", 4, "Offline", EffortModerate, fmt.Sprintf("Server-wide fill factor is %d%%.", f.FillFactor), fromRecord, ins11Do,
 			fmt.Sprintf("fill factor (%%) = %d", f.FillFactor), "")
 	}
 }
@@ -802,7 +730,7 @@ func (b *setupBuild) ins12() {
 	}
 	evidence := fmt.Sprintf("Memory state: %s. Available: %s MB. Last low-memory signal: %s.", state, n0int(f.AvailableMB),
 		sqlTimeOr(f.LowLast, "none in the last 7 days"))
-	b.ins("INS12", rank, "Planned", EffortModerate, finding, ins12Why, ins12Do, evidence, "")
+	b.ins("INS12", rank, "Planned", EffortModerate, finding, fromRecord, ins12Do, evidence, "")
 }
 
 // ins13: the Windows power plan is not High performance; skipped when it could not be read.
@@ -827,7 +755,7 @@ func (b *setupBuild) ins13() {
 	case powerSaver:
 		name = "Power saver"
 	}
-	b.ins("INS13", 4, "Online", EffortQuickWin, "The Windows power plan is "+name+".", ins13Why, ins13Do,
+	b.ins("INS13", 4, "Online", EffortQuickWin, "The Windows power plan is "+name+".", fromRecord, ins13Do,
 		"ActivePowerScheme: "+*f.PowerScheme+".", "")
 }
 
@@ -868,11 +796,9 @@ func PendingList(ps []PendingConfig) string {
 }
 
 const (
-	ins14Why        = "The next RECONFIGURE, from anyone (a script, a maintenance tool, or one of the app's own server fixes), activates all of them at once, so a change someone started and forgot can take effect without warning."
-	ins15UnknownWhy = "A global trace flag changes how the whole server behaves. A flag turned on by hand is lost at the next restart, and one in the startup parameters stays for good; either way someone should know why it is there."
-	ins15UnknownDo  = "Check the startup parameters in SQL Server Configuration Manager: a flag listed there (-T) survives a restart, one turned on with DBCC TRACEON does not. Keep the ones the application vendor asks for."
-	ins16MinWhy     = "SQL Server never shrinks below the minimum, so when Windows or another program needs memory, Windows pages to disk instead and everything slows down."
-	ins16MinDo      = "Set min server memory to 0 (the default) or well below max, unless the vendor asked for it: EXEC sp_configure 'show advanced options', 1; RECONFIGURE; EXEC sp_configure 'min server memory (MB)', 0; RECONFIGURE;"
+	ins15UnknownDo = "Check the startup parameters in SQL Server Configuration Manager: a flag listed there (-T) survives a restart, one turned on with DBCC TRACEON does not. Keep the ones the application vendor asks for."
+	ins16MinWhy    = "SQL Server never shrinks below the minimum, so when Windows or another program needs memory, Windows pages to disk instead and everything slows down."
+	ins16MinDo     = "Set min server memory to 0 (the default) or well below max, unless the vendor asked for it: EXEC sp_configure 'show advanced options', 1; RECONFIGURE; EXEC sp_configure 'min server memory (MB)', 0; RECONFIGURE;"
 )
 
 // ins14: server settings changed with sp_configure that RECONFIGURE has not activated yet.
@@ -893,7 +819,7 @@ func (b *setupBuild) ins14() {
 	}
 	do := "Decide each one. If the new value is wanted, run RECONFIGURE in a quiet moment. If not, set it back to the value in use (no RECONFIGURE needed): " +
 		strings.Join(back, " ")
-	b.ins("INS14", 3, "Planned", EffortQuickWin, finding, ins14Why, do, "sys.configurations: "+strings.Join(evidence, "; ")+".", FixReconfigure)
+	b.ins("INS14", 3, "Planned", EffortQuickWin, finding, fromRecord, do, "sys.configurations: "+strings.Join(evidence, "; ")+".", FixReconfigure)
 }
 
 // traceFlag is what the app says about one well-known global trace flag.
@@ -944,7 +870,7 @@ func (b *setupBuild) ins15() {
 		tf, ok := traceFlags[n]
 		if !ok {
 			flag(5, "None", EffortNone, fmt.Sprintf("Trace flag %d is on; look it up before a restart removes or keeps it.", n),
-				ins15UnknownWhy, ins15UnknownDo)
+				mustCheck("INS15").Why, ins15UnknownDo)
 			continue
 		}
 		finding := fmt.Sprintf("Trace flag %d is on for the whole server.", n)
@@ -1099,7 +1025,7 @@ func (b *setupBuild) ins17() {
 	}
 	evidence := fmt.Sprintf("%s %s. CPUs: %d (%s, %s). Schedulers: %d online, %d offline (VISIBLE OFFLINE). Affinity: %s. %s",
 		f.Edition, f.ProductVersion, f.CPUCount, layout, where, f.OnlineSchedulers, f.OfflineSchedulers, orDash(f.AffinityType), now)
-	b.ins("INS17", 2, changeType, EffortQuickWin, finding, ins17Why, do+" "+ins17Check, evidence, "")
+	b.ins("INS17", 2, changeType, EffortQuickWin, finding, fromRecord, do+" "+ins17Check, evidence, "")
 }
 
 // ins17Layout is the VM processor layout to ask for: n cores in one socket, or two sockets of n/2
@@ -1113,28 +1039,14 @@ func ins17Layout(n, sockets int) string {
 }
 
 const (
-	ins17Why       = "An offline scheduler is a CPU SQL Server cannot use, whatever the load: the server has it, the client pays for it, and no query ever runs on it. Each edition uses at most a number of processor sockets and of cores, and on a VM every virtual socket counts as a socket, so a VM with many one-core sockets loses CPUs that one socket with many cores would keep."
 	ins17UnknownDo = "Ask the client's IT to read the startup line of the SQL Server error log: EXEC sys.xp_readerrorlog 0, 1, N'socket'; says how many sockets and cores SQL Server found and how many logical processors it uses. If it uses fewer than the server has, the edition's limit is the cause (an Enterprise Server + CAL licence takes 20 cores): give the VM fewer sockets with more cores, or move to an edition without the limit."
 	ins17Check     = "Then check: SELECT cpu_count, scheduler_count, socket_count, cores_per_socket FROM sys.dm_os_sys_info; (scheduler_count equals cpu_count) and EXEC sys.xp_readerrorlog 0, 1, N'socket'; (the startup line uses every logical processor)."
 )
 
 // Texts from 01-QuickScan.sql section 2 and PerformanceTriage.sql sections 2 and 3, verbatim.
 const (
-	dbc02Why  = "The database shuts down when the last user disconnects and has to start up again on the next connection. This adds delays, empties memory caches and floods the error log."
-	dbc03Why  = "The files are shrunk and then have to grow again, over and over. This causes heavy I/O, blocking and badly fragmented indexes."
-	dbc04Why  = "CHECKSUM detects corruption caused by storage when a page is read. Without it, damage can go unnoticed until it spreads into backups."
-	dbc05Why  = "The query optimizer uses statistics to estimate row counts. Without fresh statistics it picks poor plans and queries slow down."
-	dbc06Why  = "The database runs with older query optimizer behaviour and misses newer performance features. Levels below 120 also use the legacy cardinality estimator."
-	dbc07Why  = "Often a former employee or a server it was restored from. It can break Agent jobs, CLR code and EXECUTE AS."
-	dbc09Why  = "Changed pages are written to disk in large bursts, causing I/O spikes. Indirect checkpoints (the default for new databases since SQL Server 2016) spread the writes out."
-	dbc10Why  = "Query Store is the flight recorder for query performance. Without it, it is much harder to find out why a query got slower after a release, upgrade or plan change."
-	dbc11Why  = "Security risk: someone who controls this database may be able to gain full control of the server. Often switched on for CLR assemblies."
-	cfg01Why  = "Usually switched on to work around one bad query, then forgotten, and carried along in every copy."
 	cfg01Do   = "Find out why it was set. Test without it: ALTER DATABASE SCOPED CONFIGURATION SET LEGACY_CARDINALITY_ESTIMATION = OFF;"
-	cpy01Why  = "Copies bring along the settings, users, statistics and indexes of the database they came from. The Copied Database checks look for the usual leftovers."
-	cpy02Why  = "Queries that compare text with temp tables either fail with \"Cannot resolve the collation conflict\" or have to convert values, which stops indexes being used."
 	cpy02Do   = "Confirm the collation the application vendor requires. Changing a database collation is a project, so the usual fix is installing the client SQL instance with the matching collation. If code uses temp tables, it can add COLLATE DATABASE_DEFAULT to text columns."
-	cpy04Why  = "After a restore, users are linked to logins of the old server. Anything connecting as this user fails to log in or gets the wrong permissions."
 	cpy04NoDo = "Create the login (with the client's password) and link it with ALTER USER ... WITH LOGIN, or drop the user if it is no longer needed."
 	cpy06aWhy = "Every procedure or function that uses the CLR code fails with an error."
 	cpy06aDo  = "With the server owner's approval: EXEC sp_configure 'clr enabled', 1; RECONFIGURE;"
@@ -1145,15 +1057,15 @@ func (b *setupBuild) databaseChecks() {
 	f := b.f
 	db := QuoteName(f.Database)
 	if f.AutoClose {
-		b.dbc("DBC02", 2, "Online", EffortQuickWin, "The database shuts itself down when nobody is connected (AUTO_CLOSE is on).", dbc02Why,
+		b.dbc("DBC02", 2, "Online", EffortQuickWin, "The database shuts itself down when nobody is connected (AUTO_CLOSE is on).", fromRecord,
 			"ALTER DATABASE "+db+" SET AUTO_CLOSE OFF;", "", "auto-close")
 	}
 	if f.AutoShrink {
-		b.dbc("DBC03", 2, "Online", EffortQuickWin, "The database shrinks its own files by itself (AUTO_SHRINK is on).", dbc03Why,
+		b.dbc("DBC03", 2, "Online", EffortQuickWin, "The database shrinks its own files by itself (AUTO_SHRINK is on).", fromRecord,
 			"ALTER DATABASE "+db+" SET AUTO_SHRINK OFF;", "", "auto-shrink")
 	}
 	if f.PageVerify != "CHECKSUM" {
-		b.dbc("DBC04", 3, "Online", EffortQuickWin, "Page verify is "+f.PageVerify+" instead of CHECKSUM.", dbc04Why,
+		b.dbc("DBC04", 3, "Online", EffortQuickWin, "Page verify is "+f.PageVerify+" instead of CHECKSUM.", fromRecord,
 			"ALTER DATABASE "+db+" SET PAGE_VERIFY CHECKSUM;  (Pages are protected as they are next written; an index rebuild protects them all.)",
 			"page_verify_option_desc = "+f.PageVerify, "page-verify")
 	}
@@ -1165,7 +1077,7 @@ func (b *setupBuild) databaseChecks() {
 		case !f.AutoCreateStats:
 			finding = "Automatic creation of statistics is off."
 		}
-		b.dbc("DBC05", 2, "Online", EffortQuickWin, finding, dbc05Why,
+		b.dbc("DBC05", 2, "Online", EffortQuickWin, finding, fromRecord,
 			"Check first that the application vendor does not require this (rare), then: ALTER DATABASE "+db+
 				" SET AUTO_CREATE_STATISTICS ON; ALTER DATABASE "+db+" SET AUTO_UPDATE_STATISTICS ON;",
 			fmt.Sprintf("auto create = %d, auto update = %d", bit(f.AutoCreateStats), bit(f.AutoUpdateStats)), "auto-statistics")
@@ -1177,7 +1089,7 @@ func (b *setupBuild) databaseChecks() {
 			rank = 3
 		}
 		b.dbc("DBC06", rank, "Planned", EffortModerate,
-			fmt.Sprintf("Compatibility level is %d; this server supports %d.", f.CompatLevel, serverCompat), dbc06Why,
+			fmt.Sprintf("Compatibility level is %d; this server supports %d.", f.CompatLevel, serverCompat), fromRecord,
 			fmt.Sprintf("With Query Store on and a week of history, raise it in a quiet hour, then let the Tuning report compare the days after against the week before (force the old plan of any query that got slower): ALTER DATABASE %s SET COMPATIBILITY_LEVEL = %d;", db, serverCompat),
 			fmt.Sprintf("compatibility_level = %d", f.CompatLevel), b.dbFix(FixCompatLevel))
 	}
@@ -1186,14 +1098,14 @@ func (b *setupBuild) databaseChecks() {
 		if f.Trustworthy {
 			rank = 3 // as CPY05: with TRUSTWORTHY on, CLR code runs with the owner's rights
 		}
-		b.dbc("DBC07", rank, "Online", EffortQuickWin, "The database owner is a login that no longer exists.", dbc07Why,
+		b.dbc("DBC07", rank, "Online", EffortQuickWin, "The database owner is a login that no longer exists.", fromRecord,
 			"ALTER AUTHORIZATION ON DATABASE::"+db+" TO [sa];  (or another agreed service login)", "", "")
 	}
 	if f.Major() >= 13 {
 		if f.TargetRecoverySec < 0 {
 			b.skip(dbc09NotShown, "DBC09")
 		} else if f.TargetRecoverySec == 0 {
-			b.dbc("DBC09", 4, "Online", EffortQuickWin, "Database uses old-style automatic checkpoints.", dbc09Why,
+			b.dbc("DBC09", 4, "Online", EffortQuickWin, "Database uses old-style automatic checkpoints.", fromRecord,
 				"ALTER DATABASE "+db+" SET TARGET_RECOVERY_TIME = 60 SECONDS;", "target_recovery_time_in_seconds = 0", "indirect-checkpoints")
 		}
 	} else {
@@ -1201,7 +1113,7 @@ func (b *setupBuild) databaseChecks() {
 	}
 	b.dbc10()
 	if f.Trustworthy {
-		b.dbc("DBC11", 4, "Planned", EffortModerate, "Code inside this database can act with server-wide rights (TRUSTWORTHY is on).", dbc11Why,
+		b.dbc("DBC11", 4, "Planned", EffortModerate, "Code inside this database can act with server-wide rights (TRUSTWORTHY is on).", fromRecord,
 			"Find out why it is on. If CLR code needs it, the safer alternative is signing the assembly with a certificate. Test before: ALTER DATABASE "+db+" SET TRUSTWORTHY OFF;",
 			"", "")
 	}
@@ -1255,7 +1167,7 @@ func (b *setupBuild) dbc10() {
 	if p := BuildQueryStoreFix(q.Options(), f.Major(), f.Database); p.Statement != "" {
 		do = "Apply the recommended Query Store settings: " + p.Statement
 	}
-	b.add("DBC10", rank, "Online", EffortQuickWin, f.Database, finding, dbc10Why, do,
+	b.add("DBC10", rank, "Online", EffortQuickWin, f.Database, finding, fromRecord, do,
 		fmt.Sprintf("Storage used: %d MB of %d MB.", q.CurrentStorageMb, q.MaxStorageMb), fix)
 }
 
@@ -1298,7 +1210,7 @@ func (b *setupBuild) dbc13() {
 	}
 	b.dbc("DBC13", 2, "Online", EffortQuickWin,
 		fmt.Sprintf("%s is in %s mode (%s): the application cannot connect.", f.Database, strings.ToUpper(f.UserAccess), plain),
-		"Every user and the application get a login error for this database until it is set back.",
+		fromRecord,
 		"Find out who set it and why (usually a restore or a repair that is still running). Once they are done: ALTER DATABASE "+
 			QuoteName(f.Database)+" SET MULTI_USER;",
 		"user_access_desc = "+f.UserAccess, FixMultiUser)
@@ -1383,7 +1295,6 @@ func scopedText(v string, flag bool) string {
 }
 
 const (
-	dbc14Why    = "These settings override the server's for this database only, and they travel with every copy and restore. The server checks (INS04, CFG01) do not see them."
 	dbc14MaxWhy = "INS04 reads the server's MAXDOP, but queries in this database use their own, so the parallelism they really run with is not what the server says."
 )
 
@@ -1424,7 +1335,7 @@ func (b *setupBuild) dbc14() {
 			continue
 		}
 		b.add("DBC14", 5, "None", EffortNone, c.Name,
-			fmt.Sprintf("%s changes a database scoped configuration from the default: %s.", f.Database, item), dbc14Why,
+			fmt.Sprintf("%s changes a database scoped configuration from the default: %s.", f.Database, item), fromRecord,
 			"Nothing to do if it was set on purpose. Find out why it was set (often a workaround for one query, then forgotten); to set it back, inside the database: "+back,
 			"sys.database_scoped_configurations: "+list+".", b.dbFix(FixScopedConfigReset))
 	}
@@ -1447,7 +1358,7 @@ func (b *setupBuild) cfg01() {
 	case f.LegacyCE == nil:
 		b.skip(cfg01Skipped, "CFG01")
 	case *f.LegacyCE == 1:
-		b.dbc("CFG01", 4, "Planned", EffortModerate, "The legacy cardinality estimator is forced on.", cfg01Why, cfg01Do, "", "")
+		b.dbc("CFG01", 4, "Planned", EffortModerate, "The legacy cardinality estimator is forced on.", fromRecord, cfg01Do, "", "")
 	}
 }
 
@@ -1465,10 +1376,10 @@ func (b *setupBuild) cpy01() {
 		}
 		b.dbc("CPY01", 5, "None", EffortNone,
 			fmt.Sprintf("This database is a copy of %s on %s, restored on %s.", f.SourceDb, f.SourceServer, f.RestoredAt.Format("2006-01-02")),
-			cpy01Why, "", "Backup taken: "+sqlTimeOr(f.SourceBackupAt, "?")+". First data file name: "+name+".", "")
+			fromRecord, "", "Backup taken: "+sqlTimeOr(f.SourceBackupAt, "?")+". First data file name: "+name+".", "")
 	case f.RestoredAt == nil && f.DataFileName != "" && !strings.Contains(strings.ToLower(f.DataFileName), strings.ToLower(f.Database)):
 		b.dbc("CPY01", 5, "None", EffortNone, "The file names suggest this database was copied from "+f.DataFileName+".",
-			cpy01Why, "", "No restore of this database is recorded on this server.", "")
+			fromRecord, "", "No restore of this database is recorded on this server.", "")
 	}
 }
 
@@ -1489,11 +1400,11 @@ func (b *setupBuild) cpy02() {
 	finding := fmt.Sprintf("The database collation (%s) is different from the server and TempDB (%s).", f.DbCollation, f.Collation)
 	evidence := fmt.Sprintf("Text columns in this database with yet another collation: %d.", f.OtherCollationCt)
 	if f.SameCollationDb == "" {
-		b.dbc("CPY02", 3, "Planned", EffortProject, finding, cpy02Why, cpy02Do, evidence, "")
+		b.dbc("CPY02", 3, "Planned", EffortProject, finding, fromRecord, cpy02Do, evidence, "")
 		return
 	}
 	finding += " It matches " + f.SameCollationDb + ", which this database's code reads from, so it is most likely deliberate."
-	b.dbc("CPY02", 5, "None", EffortNone, finding, cpy02Why,
+	b.dbc("CPY02", 5, "None", EffortNone, finding, fromRecord,
 		"Keep it: it matches "+f.SameCollationDb+". Only code that compares text with temp tables is at risk; add COLLATE DATABASE_DEFAULT to text columns in those temp tables.",
 		evidence, "")
 }
@@ -1514,7 +1425,7 @@ func (b *setupBuild) cpy04() {
 		if schema == "" {
 			schema = "-"
 		}
-		b.dbc("CPY04", 3, "Online", EffortQuickWin, "Database user "+u.Name+" has no matching login on this server.", cpy04Why, do,
+		b.dbc("CPY04", 3, "Online", EffortQuickWin, "Database user "+u.Name+" has no matching login on this server.", fromRecord, do,
 			"Type: SQL user. Default schema: "+schema+".", "")
 	}
 }

@@ -39,8 +39,7 @@ type CheckdbRoomInputs struct {
 
 // Texts of STO10, from the contract.
 const (
-	sto10Why = "CHECKDB sorts its work in tempdb and takes an internal snapshot of the database on the data volume; if either runs out of room the check fails part-way, and on a busy server it can fill tempdb for every other database too. The snapshot grows with every change made while the check runs, so the figure is an estimate; run CHECKDB in a quiet period."
-	sto10Do  = "Free space on %s or let tempdb grow to %s. Alternatives: run DBCC CHECKDB WITH PHYSICAL_ONLY (needs far less), or run the full check on a restored copy of the last backup, which also tests the backup. Run it in a quiet period."
+	sto10Do = "Free space on %s or let tempdb grow to %s. Alternatives: run DBCC CHECKDB WITH PHYSICAL_ONLY (needs far less), or run the full check on a restored copy of the last backup, which also tests the backup. Run it in a quiet period."
 )
 
 // NeedMB is what CHECKDB needs in tempdb: the estimate, taken as low, doubled; whole MB, rounded up.
@@ -88,11 +87,11 @@ func BuildCheckdbRoom(in CheckdbRoomInputs) CheckdbRoom {
 			in.Database, mbText(need), mbText(in.TempdbFreeMB), mbText(in.DataFreeMB))
 	}
 
-	chk, _ := CheckByID("STO10")
+	chk := mustCheck("STO10")
 	r.Finding = Finding{
 		CheckID: chk.ID, Title: chk.Title, Severity: SeverityFromRank(rank), Owner: chk.Owner,
 		When: WhenDecideFirst, Effort: EffortModerate, Object: in.Database,
-		Finding: sentence, Why: sto10Why, DoThis: fmt.Sprintf(sto10Do, in.DataVolume, mbText(need)),
+		Finding: sentence, Why: chk.Why, DoThis: fmt.Sprintf(sto10Do, in.DataVolume, mbText(need)),
 		ThenCheck: chk.ThenCheck,
 		Evidence: fmt.Sprintf("Estimate: %s KB. Need: %s MB (twice the estimate). TempDB free: %s MB, room to grow to: %s MB. Data volume %s: %s MB free. Data size: %s MB. The estimate took %.1f seconds.",
 			n0int(in.EstimateKB), n0int(need), n0int(in.TempdbFreeMB), n0int(in.TempdbRoomMB), in.DataVolume,

@@ -50,7 +50,7 @@ func TestDES01Fires(t *testing.T) {
 	}
 	x := fs[0]
 	if x.CheckID != "DES01" || x.Severity != SeverityMedium || x.Owner != OwnerVendor || x.When != WhenWindow || x.Effort != EffortModerate ||
-		x.FixID != FixAddPrimaryKey || x.Why != des01Why ||
+		x.FixID != FixAddPrimaryKey || x.Why != mustCheck("DES01").Why ||
 		x.Finding != "StockMoves has no primary key: nothing stops two identical rows among its 1,732,636 rows, and no key names a row. It is a heap too (no clustered index)." ||
 		x.DoThis != "Add a primary key on its identity column MoveId, clustered, which also ends the heap. Tell the vendor first: their next upgrade must expect it." ||
 		x.Evidence != "Table [dbo].[StockMoves]: 1,732,636 rows, 217 MB, heap; no unique index on NOT NULL columns; identity column [MoveId]; 3 nonclustered indexes (rebuilt with a clustered key)." {

@@ -311,7 +311,7 @@ func BuildDeadlockReport(in DeadlockInputs) DeadlockReport {
 	})
 
 	r.CountReaders()
-	chk, _ := CheckByID("DLK01")
+	chk := mustCheck("DLK01")
 	for _, p := range r.Pairs {
 		sev := SeverityLow
 		switch {
@@ -336,7 +336,7 @@ func BuildDeadlockReport(in DeadlockInputs) DeadlockReport {
 			CheckID: chk.ID, Title: chk.Title, Severity: sev, Owner: chk.Owner, When: WhenDecideFirst, Effort: EffortModerate,
 			Object:    p.Procedures[0] + " / " + p.Procedures[1],
 			Finding:   fmt.Sprintf("%d deadlocks in %d days between %s and %s, on %s; the last was %s.", p.Count, days, p.Procedures[0], p.Procedures[1], on, utcText(p.Last)),
-			Why:       wrk06Why,
+			Why:       chk.Why,
 			DoThis:    dlk01Do,
 			ThenCheck: chk.ThenCheck,
 			Evidence:  left("Lock types: "+locks+". Last victim statement: "+oneLine(stmt), 4000),

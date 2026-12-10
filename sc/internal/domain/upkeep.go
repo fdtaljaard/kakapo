@@ -233,18 +233,19 @@ const UpdateStatisticsPermission = updateStatsWarn3
 // changed), and what became of each check behind it, in catalogue order.
 func BuildUpkeepCard(f UpkeepFacts, def CardDef) (Card, []Finding, []CheckStatus) {
 	c := Card{ID: def.ID, Title: def.Title, Question: def.Question, Facts: []Fact{}}
-	b := &upkeepBuild{f: f, findings: []Finding{}, skipped: map[string]string{}}
+	b := &upkeepBuild{findingBuild: newFindingBuild(def.ID), f: f}
+	b.findingFirst = true
 
 	switch {
 	case f.Error != "":
 		c.Status, c.StatusText, c.Note = StatusGrey, "Could not be read", f.Error
-		b.skipAll(def.ID, f.Error)
-		return c, b.findings, b.checks(def.ID)
+		b.skipAll(f.Error)
+		return c, b.findings, b.checks(nil)
 	case f.State != "ONLINE":
 		note := fmt.Sprintf("%s is %s, not online, so its upkeep was not checked.", f.Database, f.State)
 		c.Status, c.StatusText, c.Note = StatusGrey, "Could not be read", note
-		b.skipAll(def.ID, note)
-		return c, b.findings, b.checks(def.ID)
+		b.skipAll(note)
+		return c, b.findings, b.checks(nil)
 	}
 
 	b.mnt01()
@@ -265,7 +266,7 @@ func BuildUpkeepCard(f UpkeepFacts, def CardDef) (Card, []Finding, []CheckStatus
 		b.mnt08()
 	}
 	RankFindings(b.findings)
-	checks := b.checks(def.ID)
+	checks := b.checks(nil)
 
 	if f.instanceUnread() {
 		// Without the instance the card cannot answer its question. MNT04 still ran, and its
@@ -309,19 +310,11 @@ func BuildUpkeepCard(f UpkeepFacts, def CardDef) (Card, []Finding, []CheckStatus
 	return c, b.findings, checks
 }
 
+// upkeepBuild builds the Upkeep card's findings. On this card a check that found something to act on
+// is a finding even when part of it could not run, and keeps the note that says which part.
 type upkeepBuild struct {
-	f        UpkeepFacts
-	findings []Finding
-	skipped  map[string]string
-}
-
-func (b *upkeepBuild) add(id string, rank int, changeType, effort, object, finding, why, doThis, evidence, fixID string) {
-	chk, _ := CheckByID(id)
-	b.findings = append(b.findings, Finding{
-		CheckID: id, Title: chk.Title, Severity: SeverityFromRank(min(rank, 5)), Owner: chk.Owner,
-		When: WhenFromChangeType(changeType), Effort: effort, Object: object,
-		Finding: finding, Why: why, DoThis: doThis, ThenCheck: chk.ThenCheck, Evidence: evidence, FixID: fixID,
-	})
+	findingBuild
+	f UpkeepFacts
 }
 
 // ins adds an instance finding: its object is @@SERVERNAME.
@@ -337,69 +330,21 @@ func (b *upkeepBuild) on(database string) string {
 	return database
 }
 
-func (b *upkeepBuild) actionable(ids ...string) bool {
-	for _, x := range b.findings {
-		for _, id := range ids {
-			if x.CheckID == id && x.Severity.Actionable() {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func (b *upkeepBuild) skip(note string, ids ...string) {
-	for _, id := range ids {
-		if _, ok := b.skipped[id]; !ok {
-			b.skipped[id] = note
-		}
-	}
-}
-
-func (b *upkeepBuild) skipAll(card CardID, note string) {
-	for _, c := range ChecksFor(card) {
-		b.skipped[c.ID] = note
-	}
-}
-
-// checks says what became of each check: a finding when it found something to act on (even when
-// part of it could not run, whose note it keeps), skipped with its note, passed otherwise.
-func (b *upkeepBuild) checks(card CardID) []CheckStatus {
-	out := []CheckStatus{}
-	for _, c := range ChecksFor(card) {
-		st := CheckStatus{CheckID: c.ID, Title: c.Title, Status: CheckPassed}
-		note, skipped := b.skipped[c.ID]
-		switch {
-		case b.actionable(c.ID):
-			st.Status, st.Note = CheckFinding, note
-		case skipped:
-			st.Status, st.Note = CheckSkipped, note
-		}
-		out = append(out, st)
-	}
-	return out
-}
-
 // Texts from 01-QuickScan.sql sections 6 and 8 and the per-database MNT04, verbatim.
 const (
 	mnt01ExpressFinding = "SQL Server Express has no SQL Server Agent."
 	mnt01ExpressWhy     = "Backups, integrity checks and statistics maintenance do not run on their own."
 	mnt01ExpressDo      = "Make sure backups and maintenance are scheduled another way, e.g. Windows Task Scheduler running sqlcmd."
-	mnt01StoppedWhy     = "Agent runs scheduled backups, integrity checks and maintenance. While it is stopped, none of them run."
 	mnt01StoppedDo      = "Start the SQL Server Agent service and set its startup type to Automatic (SQL Server Configuration Manager)."
 	mnt01ManualWhy      = "After the next server restart, scheduled backups and maintenance silently stop."
 	mnt01ManualDo       = "Set the SQL Server Agent startup type to Automatic (SQL Server Configuration Manager)."
-	mnt02Why            = "Failing jobs usually mean backups, maintenance or business processes are silently not happening."
 	mnt02Do             = "Open the job history in SSMS (SQL Server Agent > Jobs > right-click > View History), fix the cause, and set up failure notifications (Database Mail and an operator)."
-	mnt03Why            = "Statistics and indexes degrade as data changes. Without regular maintenance, queries slowly get worse over weeks and months."
 	mnt03Do             = "Nightly statistics updates (Ola Hallengren's IndexOptimize with @StatisticsModificationLevel = 5 and no index work) matter most; rebuild or reorganise indexes weekly or not at all. (Detection is based on job names and commands: if another tool does this, mark it as not applicable.)"
-	mnt04Why            = "Out-of-date statistics make the optimizer guess row counts wrongly, which leads to slow plans: scans instead of seeks, wrong join types, memory spills."
 	mnt05ShrinkWhy      = "Shrinking fragments every index in the file and the file grows straight back, pausing queries while it does. Regular shrinking is the most common self-inflicted performance problem."
 	mnt05CacheWhy       = "Clearing the cache makes every query compile again (a CPU spike) and empties the memory SQL Server had filled with data, so everything reads from disk for a while."
 	mnt05ShrinkDo       = "Stop the shrink (find the job or maintenance plan step, or the person). If space must be reclaimed once, shrink once in a window and rebuild the indexes afterwards."
 	mnt05CacheDo        = "Find the job or person running DBCC FREEPROCCACHE / DROPCLEANBUFFERS and stop it. If it was a workaround for a query that is fast for some values and slow for others, fix that query instead: its statistics, an index or the query itself."
 	mnt05GrowthWhy      = "Every growth pauses the queries that need the space while the file is extended (and zeroed, without instant file initialization). Many small growths mean the growth setting is too small."
-	mnt05GrowthDo       = "Grow the file once to the size it needs for the next year, and set autogrowth to a fixed 256 MB (data) or 128 MB (log): see STO02 and STO03."
 	mnt05JobWhy         = "A scheduled shrink fragments every index each time it runs, and the file grows straight back while users wait."
 	mnt05JobDo          = "Remove the shrink step from the job. If the job is a Maintenance Plan, delete its Shrink Database task."
 	mnt06ErrorsWhy      = "Severity 20 and up means SQL Server hit a fatal error: corruption (823, 824, 825), a crashed session, or a resource it could not get."
@@ -407,7 +352,6 @@ const (
 	mnt06DumpsWhy       = "A memory dump means SQL Server hit an error serious enough to record its memory: a bug, corruption, or failing hardware. Some dumps come with an outage."
 	mnt06DumpsDo        = "Ask the client's IT to open a case with Microsoft with the dump and the error log, check the Windows event log for hardware errors, and install the latest cumulative update (INS01)."
 	mnt07NoOperator     = "No operator with an email address exists, so no alert or job failure can reach anyone."
-	mnt07Why            = "Corruption (errors 823, 824, 825) and fatal errors (severity 19 to 25) are only noticed when users complain, unless an alert mails someone. By then the corruption is in the backups too."
 	mnt05EvictWhy       = "Harmless: evicting one plan is how a DBA makes one badly planned query compile again; the rest of the cache is untouched."
 	mnt05EvictDo        = "No action."
 	mnt05AutoShrinkDo   = "Switch AUTO_SHRINK off (ALTER DATABASE ... SET AUTO_SHRINK OFF, online and instant) and size the files for the data they hold."
@@ -441,7 +385,7 @@ func (b *upkeepBuild) mnt01() {
 		if startup == "" {
 			startup = "?"
 		}
-		b.ins("MNT01", 2, "Online", EffortQuickWin, "SQL Server Agent is not running.", mnt01StoppedWhy, mnt01StoppedDo,
+		b.ins("MNT01", 2, "Online", EffortQuickWin, "SQL Server Agent is not running.", fromRecord, mnt01StoppedDo,
 			"Status: "+f.AgentStatus+", startup: "+startup+".")
 	case f.AgentStartup != "" && f.AgentStartup != "Automatic":
 		b.ins("MNT01", 4, "Online", EffortQuickWin, "SQL Server Agent will not start automatically after a reboot.",
@@ -469,7 +413,7 @@ func (b *upkeepBuild) mnt02() {
 			evidence += "Step \"" + j.Step + "\": " + j.Message
 		}
 		b.ins("MNT02", rank, "Online", EffortModerate,
-			fmt.Sprintf("Agent job \"%s\" failed %s in the last 7 days.", j.Name, timesText(int64(j.Fails))), mnt02Why, mnt02Do,
+			fmt.Sprintf("Agent job \"%s\" failed %s in the last 7 days.", j.Name, timesText(int64(j.Fails))), fromRecord, mnt02Do,
 			strings.TrimSpace(left(evidence, 4000)))
 	}
 }
@@ -498,10 +442,10 @@ func (b *upkeepBuild) mnt03() {
 	if index != "" {
 		b.add("MNT03", 3, "Online", EffortModerate, f.ServerName,
 			fmt.Sprintf("Indexes are maintained by \"%s\", but nothing updates statistics, which is what keeps query plans good.", index),
-			mnt03Why, mnt03Do, "", FixMaintenanceJob)
+			fromRecord, mnt03Do, "", FixMaintenanceJob)
 		return
 	}
-	b.add("MNT03", 3, "Online", EffortModerate, f.ServerName, "No enabled index or statistics maintenance job was found.", mnt03Why, mnt03Do, "",
+	b.add("MNT03", 3, "Online", EffortModerate, f.ServerName, "No enabled index or statistics maintenance job was found.", fromRecord, mnt03Do, "",
 		FixMaintenanceJob)
 }
 
@@ -521,7 +465,7 @@ func (b *upkeepBuild) mnt03Express() {
 	}
 	b.add("MNT03", rank, "Online", EffortModerate, f.ServerName,
 		"Nothing kakapo can see updates statistics: SQL Server Express has no Agent, and kakapo's maintenance procedure does not serve "+f.Database+".",
-		mnt03Why, mnt03ExpressDo, "", FixInstallMaintenanceProc)
+		fromRecord, mnt03ExpressDo, "", FixInstallMaintenanceProc)
 }
 
 // staleTable is one table with out-of-date statistics.
@@ -580,10 +524,19 @@ func (b *upkeepBuild) mnt04() {
 	}
 	b.add("MNT04", 3, "Online", EffortQuickWin, f.Database,
 		fmt.Sprintf("%d statistics on large tables are out of date (over 20%% of rows changed, not updated for 7+ days).", len(f.StaleStats)),
-		mnt04Why,
+		fromRecord,
 		"Update them outside peak hours: USE "+QuoteName(f.Database)+"; EXEC sp_updatestats;  Then schedule regular statistics maintenance (MNT03).",
 		left("Most changed tables: "+strings.Join(parts, ", "), 4000), fix)
 }
+
+// mnt05GrowthDo names the two Storage checks that hold the growth settings.
+var mnt05GrowthDo = "Grow the file once to the size it needs for the next year, and set autogrowth to a fixed 256 MB (data) or 128 MB (log): see " + seeCheck("STO02", "STO03") + "."
+
+// MNT05's file growths in 7 days: Low from the first count, Medium from the second (the scan's lines).
+const (
+	mnt05GrowthsLow    = 20
+	mnt05GrowthsMedium = 100
+)
 
 // mnt05: shrinks and cache clears from the default trace, this database's file growths, and the
 // Agent job steps that shrink.
@@ -609,7 +562,7 @@ func (b *upkeepBuild) mnt05() {
 				why, do = mnt05EvictWhy, mnt05EvictDo
 			case TraceAutoShrink:
 				finding = fmt.Sprintf("AUTO_SHRINK ran %d times in the last 7 days on %s.", x.Count, b.on(x.Database))
-				why, do = dbc03Why, mnt05AutoShrinkDo
+				why, do = mustCheck("DBC03").Why, mnt05AutoShrinkDo
 				if strings.EqualFold(x.Database, f.Database) && f.AutoShrinkOn && f.CanChange {
 					fix = FixAutoShrink
 				}
@@ -622,9 +575,9 @@ func (b *upkeepBuild) mnt05() {
 			}
 			b.add("MNT05", rank, changeType, effort, b.on(x.Database), finding, why, do, left(evidence, 1000), fix)
 		}
-		if g := f.Growth; g != nil && g.Count >= 20 {
+		if g := f.Growth; g != nil && g.Count >= mnt05GrowthsLow {
 			rank := 4
-			if g.Count >= 100 {
+			if g.Count >= mnt05GrowthsMedium {
 				rank = 3
 			}
 			b.add("MNT05", rank, "Online", EffortQuickWin, f.Database,
@@ -710,7 +663,7 @@ func (b *upkeepBuild) mnt07() {
 	if f.Operators > 0 {
 		finding = "No alert for: " + strings.Join(f.MissingAlerts, ", ") + "."
 	}
-	b.add("MNT07", 4, "Online", EffortQuickWin, f.ServerName, finding, mnt07Why, mnt07Do, evidence, FixOperatorAlerts)
+	b.add("MNT07", 4, "Online", EffortQuickWin, f.ServerName, finding, fromRecord, mnt07Do, evidence, FixOperatorAlerts)
 }
 
 // MNT08's texts and thresholds (docs/phase5b-contract.md). Sources: Microsoft, "sp_delete_backuphistory"
@@ -718,8 +671,7 @@ func (b *upkeepBuild) mnt07() {
 // backup); Ola Hallengren's installation prunes backup and job history weekly, keeping 30 days. The
 // thresholds of Medium (a million rows, two years) are the contract's.
 const (
-	mnt08Why = "msdb is SQL Server's own database of Agent jobs and backups. Every backup and every job run adds rows to its history and nothing deletes them: a bloated msdb slows SQL Server Agent, the backup and restore dialogs and the Backups card's own reads, and it is carried in every backup of msdb. Microsoft recommends pruning the backup history periodically (sp_delete_backuphistory)."
-	mnt08Do  = "Create the weekly history cleanup (the fix): every Sunday at 05:00 it deletes the backup and job history older than 30 days (sp_delete_backuphistory, sp_purge_jobhistory), as Ola Hallengren's installation does. The backup files themselves are not touched."
+	mnt08Do = "Create the weekly history cleanup (the fix): every Sunday at 05:00 it deletes the backup and job history older than 30 days (sp_delete_backuphistory, sp_purge_jobhistory), as Ola Hallengren's installation does. The backup files themselves are not touched."
 	// mnt08MediumRows: more history rows than this (backup and job history together) is Medium.
 	mnt08MediumRows  = 1_000_000
 	mnt08MediumYears = 2
@@ -752,7 +704,7 @@ func (b *upkeepBuild) mnt08() {
 	evidence := "Backup history (msdb.dbo.backupset): " + n0int(f.BackupHistoryRows) + " rows" + sinceDay(f.BackupHistoryOldest) +
 		". Job history (msdb.dbo.sysjobhistory): " + n0int(f.JobHistoryRows) + " rows" + sinceDay(f.JobHistoryOldest) +
 		". No enabled job runs sp_delete_backuphistory, sp_purge_jobhistory or a CommandLog cleanup."
-	b.add("MNT08", rank, "Online", EffortQuickWin, f.ServerName, finding, mnt08Why, mnt08Do, evidence, FixHistoryCleanup)
+	b.add("MNT08", rank, "Online", EffortQuickWin, f.ServerName, finding, fromRecord, mnt08Do, evidence, FixHistoryCleanup)
 }
 
 func sinceDay(t *time.Time) string {

@@ -163,14 +163,21 @@ Each recipe was checked against a commit that did it. Names are files and functi
 
 ### 8.1 A check (a finding on an existing card)
 
-1. `domain/finding.go`: one entry in `Checks` (id, card, title, question, owner, then-check).
+1. `domain/knowledge_<card>.go`: one record in the card's list (id, card, title, question, owner, then-check, and
+   what kakapo knows: the rule in plain words, why it matters, and its sources). A source is a Microsoft page that
+   was opened (`learn`, with its address), a published script the check was taken from (`published`), or kakapo's
+   own reasoning in a sentence (`ours`); a test refuses a check without all three parts. `Checks` in
+   `domain/finding.go` joins the cards' lists, and a test pins their order, which is the order of the checks list
+   on screen.
 2. `collect/<card>.go`: read what the check needs into the card's facts struct. The query is a constant that
    starts with `safeSession`; a read that fails sets the facts' error text for that read, it does not fail the
    card. A new read function is called from the card's `read<Card>Facts` in `service`, which both the card
    page and the overview use.
 3. `domain/<card>.go`: in the card's build function, judge the facts and add the finding through the card's
    builder (`add`, with its rank or severity, when, effort, the finding sentence, why, do this and evidence), and mark
-   the check skipped when its read failed. The threshold is a named constant with its source in the comment
+   the check skipped when its read failed (`skip`). The why is `fromRecord` unless this case needs its own words.
+   Every card's builder embeds `findingBuild` (`domain/finding.go`), which holds the findings, the skips and the
+   checks list; a check id the catalogue does not have stops the build at once. The threshold is a named constant with its source in the comment
    beside it: a number without a source does not ship (SCOPE rule 2).
 4. Tests: `domain/<card>_test.go` with fixed facts (fires, does not fire, skipped). A live test, switched on by
    `SQLMONITOR_TEST_HOST` and `SQLMONITOR_TEST_DB`, when the read is new.
@@ -180,8 +187,8 @@ Each recipe was checked against a commit that did it. Names are files and functi
 If the finding ends in a fix, set its fix id in the builder call and see 8.2. If it ends in Investigate, see
 8.4.
 
-Step 5 of the review changes this: the check record gains its rule, why and sources, and the five card
-builders become one.
+`Check.Text()` renders a record as plain text (question, rule, why, then-check, sources). It is the one
+rendering for Copy, a glossary and the AI's knowledge tool; nothing calls it yet.
 
 ### 8.2 A fix
 
@@ -210,7 +217,8 @@ and `readCard` is the only place a card read is stored.
 1. `domain/overview.go`: an entry in `CardDefs` (id, title, question). The order there is the order on the
    database page.
 2. `domain/<card>.go`: the facts struct and `Build<Card>Card(facts, def)` returning the card, its findings and
-   its check statuses; `domain/finding.go` for its checks, and a field on `CardDetail` if the card carries
+   its check statuses, through a builder that embeds `findingBuild`; `domain/knowledge_<card>.go` for its
+   checks, joined into `Checks` in `domain/finding.go`; and a field on `CardDetail` if the card carries
    something of its own.
 3. `collect/<card>.go`: the reads.
 4. `service/<card>.go`: a reader, `read<Card>Card(ctx, s, run, def)`, registered in the file's `init` with

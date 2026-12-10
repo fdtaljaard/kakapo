@@ -120,7 +120,6 @@ func (t NoKeyTableFact) Refusal() string {
 
 // Texts of DES01 (docs/phase5s-contract.md, section 2).
 const (
-	des01Why = "A primary key makes SQL Server refuse a second row with the same key, and replication, change tracking and many tools need one (Microsoft Learn, 'Primary and foreign key constraints')."
 	// DesignNoKeyHeading heads the card page's fold of the smaller tables without a primary key.
 	DesignNoKeyHeading = "Smaller tables without a primary key"
 	des01Skipped       = "Could not read which tables have no primary key: "
@@ -196,7 +195,7 @@ func des01Findings(tables []NoKeyTableFact) []Finding {
 		}
 	}
 	sort.SliceStable(ts, func(i, j int) bool { return ts[i].Rows > ts[j].Rows })
-	chk, _ := CheckByID("DES01")
+	chk := mustCheck("DES01")
 	out := []Finding{}
 	for _, t := range ts {
 		name := designName(t.Schema, t.Table)
@@ -215,7 +214,7 @@ func des01Findings(tables []NoKeyTableFact) []Finding {
 		x := Finding{
 			CheckID: "DES01", Title: chk.Title, Severity: SeverityFromRank(rank), Owner: chk.Owner,
 			When: WhenWindow, Effort: EffortModerate, Object: t.Object(),
-			Finding: text, Why: des01Why, DoThis: des01Do(t), ThenCheck: chk.ThenCheck, Evidence: des01Evidence(t),
+			Finding: text, Why: chk.Why, DoThis: des01Do(t), ThenCheck: chk.ThenCheck, Evidence: des01Evidence(t),
 		}
 		if t.Refusal() == "" {
 			x.FixID = FixAddPrimaryKey

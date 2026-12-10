@@ -126,7 +126,7 @@ func TestStorageSTO11(t *testing.T) {
 			t.Fatalf("%+v: %+v", c, got)
 		}
 		wantStorageFinding(t, got[0], c.want, WhenOnline, EffortQuickWin, "WarehouseLive", c.finding)
-		if got[0].Owner != OwnerUs || got[0].Why != sto11Why || got[0].ThenCheck != "Re-run: STO11 gone and the log under 50% used." ||
+		if got[0].Owner != OwnerUs || got[0].Why != mustCheck("STO11").Why || got[0].ThenCheck != "Re-run: STO11 gone and the log under 50% used." ||
 			checkOf(checks, "STO11").Status != CheckFinding {
 			t.Errorf("%+v: %+v", c, got[0])
 		}
@@ -266,7 +266,7 @@ func TestStorageSTO12(t *testing.T) {
 		}
 		sentence := "At the rate of the last 10 days (1.0 GB a day), D:\\ will be full in about " + itoa(c.left) + " days."
 		wantStorageFinding(t, got[0], c.want, WhenDecideFirst, EffortModerate, `D:\`, sentence)
-		if got[0].Owner != OwnerClientIT || got[0].Why != sto12Why || got[0].DoThis != sto12Do || got[0].ThenCheck != "Re-run after a week: the forecast is longer." {
+		if got[0].Owner != OwnerClientIT || got[0].Why != mustCheck("STO12").Why || got[0].DoThis != sto12Do || got[0].ThenCheck != "Re-run after a week: the forecast is longer." {
 			t.Errorf("%d days: %+v", c.left, got[0])
 		}
 		drive := factOf(card, "Tightest drive")

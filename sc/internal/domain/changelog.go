@@ -301,7 +301,7 @@ func (b *upkeepBuild) chg02() {
 	}
 	b.add("CHG02", 4, "Online", EffortQuickWin, f.ServerName,
 		"kakapo has changed this server, and its log is not on it.",
-		"kakapo keeps its own log of every change it makes, but only in its file on the machine it runs on. Anyone else on the server (another consultant, the client's IT, an auditor) cannot see what kakapo did, nor when, nor who ran it.",
+		fromRecord,
 		"Install kakapo's change log (the fix): one table and one trigger in master that refuse changes and deletes. kakapo copies its own log of this server into it, then writes every change there before it runs.",
 		"master.dbo.kakapo_ChangeLog does not exist; kakapo's own log holds actions on this server.", FixInstallChangeLog)
 }

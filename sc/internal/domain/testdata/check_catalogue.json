@@ -1,0 +1,730 @@
+[
+  {
+    "ID": "BAK01",
+    "Card": "backups",
+    "Title": "A full backup exists",
+    "Question": "Has this database ever had a full backup?",
+    "Owner": "Client IT",
+    "ThenCheck": "Re-run: BAK01 gone and BAK05 shows the data-loss window."
+  },
+  {
+    "ID": "BAK02",
+    "Card": "backups",
+    "Title": "Transaction log backups",
+    "Question": "Is the log backed up in FULL recovery?",
+    "Owner": "Client IT",
+    "ThenCheck": "Re-run: BAK02 gone and the log stops growing (STO07)."
+  },
+  {
+    "ID": "BAK03",
+    "Card": "backups",
+    "Title": "Integrity check (DBCC CHECKDB)",
+    "Question": "Has CHECKDB run in the last two weeks?",
+    "Owner": "Client IT",
+    "ThenCheck": "Re-run after the job runs: BAK03 gone."
+  },
+  {
+    "ID": "BAK04",
+    "Card": "backups",
+    "Title": "Suspect (damaged) pages recorded",
+    "Question": "Are there suspect (damaged) pages?",
+    "Owner": "Client IT",
+    "ThenCheck": "CHECKDB clean and the DBA cleared msdb.dbo.suspect_pages."
+  },
+  {
+    "ID": "BAK05",
+    "Card": "backups",
+    "Title": "Worst-case data loss",
+    "Question": "How much data could be lost in the worst case?",
+    "Owner": "Client IT",
+    "ThenCheck": "Re-run after a week: the window in BAK05 matches what the client agreed."
+  },
+  {
+    "ID": "BAK06",
+    "Card": "backups",
+    "Title": "Full backups thrown away (NUL)",
+    "Question": "Was a full backup written to NUL, breaking the differentials?",
+    "Owner": "Client IT",
+    "ThenCheck": "Re-run after a real full backup: BAK06 gone."
+  },
+  {
+    "ID": "DBC12",
+    "Card": "backups",
+    "Title": "Delayed durability",
+    "Question": "Can a committed transaction be lost in a crash?",
+    "Owner": "Us",
+    "ThenCheck": "Re-run: DBC12 gone."
+  },
+  {
+    "ID": "DBC08",
+    "Card": "backups",
+    "Title": "Recovery model matches data-loss tolerance",
+    "Question": "Does the recovery model match what the business can afford to lose?",
+    "Owner": "Client IT",
+    "ThenCheck": "BAK05 shows the agreed data-loss window."
+  },
+  {
+    "ID": "STO01",
+    "Card": "storage",
+    "Title": "Disk free space",
+    "Question": "Is there enough free disk space?",
+    "Owner": "Client IT",
+    "ThenCheck": "Re-run: free space above the threshold in STO01."
+  },
+  {
+    "ID": "STO02",
+    "Card": "storage",
+    "Title": "Percentage autogrowth",
+    "Question": "Is autogrowth a percentage?",
+    "Owner": "Us",
+    "ThenCheck": "Re-run: STO02 gone."
+  },
+  {
+    "ID": "STO03",
+    "Card": "storage",
+    "Title": "Autogrowth too small or disabled",
+    "Question": "Is autogrowth too small or disabled?",
+    "Owner": "Us",
+    "ThenCheck": "Re-run: STO03 gone. Fewer growth events in MNT05."
+  },
+  {
+    "ID": "STO04",
+    "Card": "storage",
+    "Title": "Files close to a size limit",
+    "Question": "Is a file close to its size limit?",
+    "Owner": "Us",
+    "ThenCheck": "Re-run: STO04 gone."
+  },
+  {
+    "ID": "STO05",
+    "Card": "storage",
+    "Title": "Database files on the system drive (C:)",
+    "Question": "Are database files on the system drive?",
+    "Owner": "Client IT",
+    "ThenCheck": "Re-run after the move: STO05 gone."
+  },
+  {
+    "ID": "STO06",
+    "Card": "storage",
+    "Title": "Data and log on the same volume",
+    "Question": "Are data and log on the same volume?",
+    "Owner": "Client IT",
+    "ThenCheck": "Re-run after the move: STO06 gone and log write latency in STO09 lower."
+  },
+  {
+    "ID": "STO07",
+    "Card": "storage",
+    "Title": "Log file larger than the data",
+    "Question": "Is the log bigger than the data?",
+    "Owner": "Us",
+    "ThenCheck": "Re-run after the next log backup: STO07 gone."
+  },
+  {
+    "ID": "STO08",
+    "Card": "storage",
+    "Title": "Virtual log file (VLF) count",
+    "Question": "Does the log have too many VLFs?",
+    "Owner": "Us",
+    "ThenCheck": "Re-run: VLF count in STO08 under the threshold."
+  },
+  {
+    "ID": "STO09",
+    "Card": "storage",
+    "Title": "Storage latency",
+    "Question": "Is storage latency acceptable?",
+    "Owner": "Client IT",
+    "ThenCheck": "Re-run after a business day: latency in STO09 lower."
+  },
+  {
+    "ID": "TMP01",
+    "Card": "storage",
+    "Title": "Number of TempDB data files",
+    "Question": "Does TempDB have enough data files?",
+    "Owner": "Us",
+    "ThenCheck": "Re-run after restart: TMP01 gone and PAGELATCH waits in WRK01 lower."
+  },
+  {
+    "ID": "TMP02",
+    "Card": "storage",
+    "Title": "TempDB data files equal in size and growth",
+    "Question": "Are TempDB files the same size and growth?",
+    "Owner": "Us",
+    "ThenCheck": "Re-run: TMP02 gone."
+  },
+  {
+    "ID": "TMP03",
+    "Card": "storage",
+    "Title": "TempDB more than half full",
+    "Question": "Is TempDB more than half full?",
+    "Owner": "Us",
+    "ThenCheck": "Re-run: TMP03 gone. Find the query that filled it in ACT03 or the live check."
+  },
+  {
+    "ID": "IDX01",
+    "Card": "storage",
+    "Title": "Where the space goes",
+    "Question": "Where does the space go?",
+    "Owner": "Us",
+    "ThenCheck": "Context only."
+  },
+  {
+    "ID": "IDX06",
+    "Card": "storage",
+    "Title": "Large tables without a clustered index (heaps)",
+    "Question": "Which large tables are heaps?",
+    "Owner": "Us",
+    "ThenCheck": "Re-run after adding the clustered index: IDX06 gone."
+  },
+  {
+    "ID": "IDX07",
+    "Card": "storage",
+    "Title": "Oversized or mostly empty files",
+    "Question": "Are files mostly empty or is the log bigger than the data?",
+    "Owner": "Us",
+    "ThenCheck": "Re-run: IDX07 gone."
+  },
+  {
+    "ID": "IDX10",
+    "Card": "storage",
+    "Title": "Application tables that only grow",
+    "Question": "Which tables grow for ever?",
+    "Owner": "Vendor",
+    "ThenCheck": "Re-run after the cleanup: the row count stopped growing."
+  },
+  {
+    "ID": "IDX13",
+    "Card": "storage",
+    "Title": "Identity columns running out of numbers",
+    "Question": "Is an identity column about to run out?",
+    "Owner": "Us",
+    "ThenCheck": "Re-run: percent used in IDX13 reset after the change."
+  },
+  {
+    "ID": "STO10",
+    "Card": "storage",
+    "Title": "Room to run CHECKDB",
+    "Question": "Is there room to run DBCC CHECKDB on this database?",
+    "Owner": "Client IT",
+    "ThenCheck": "Run the estimate again: STO10 passed."
+  },
+  {
+    "ID": "STO11",
+    "Card": "storage",
+    "Title": "Transaction log usage",
+    "Question": "Is the log about to fill up?",
+    "Owner": "Us",
+    "ThenCheck": "Re-run: STO11 gone and the log under 50% used."
+  },
+  {
+    "ID": "STO12",
+    "Card": "storage",
+    "Title": "Disk growth forecast",
+    "Question": "When will the disk be full?",
+    "Owner": "Client IT",
+    "ThenCheck": "Re-run after a week: the forecast is longer."
+  },
+  {
+    "ID": "INS01",
+    "Card": "setup",
+    "Title": "SQL Server version and support status",
+    "Question": "Is this version supported and is the latest cumulative update installed?",
+    "Owner": "Client IT",
+    "ThenCheck": "Re-run the health check: INS01 shows the new build."
+  },
+  {
+    "ID": "INS02",
+    "Card": "setup",
+    "Title": "Max server memory is configured",
+    "Question": "Is max server memory set at all?",
+    "Owner": "Us",
+    "ThenCheck": "Re-run tomorrow: INS02 gone and no new paging on the host."
+  },
+  {
+    "ID": "INS03",
+    "Card": "setup",
+    "Title": "Max server memory is sized sensibly",
+    "Question": "Does max server memory leave Windows enough and use enough?",
+    "Owner": "Us",
+    "ThenCheck": "Re-run tomorrow: INS03 gone."
+  },
+  {
+    "ID": "INS04",
+    "Card": "setup",
+    "Title": "Max degree of parallelism (MAXDOP)",
+    "Question": "Is MAXDOP capped sensibly?",
+    "Owner": "Us",
+    "ThenCheck": "Re-run after a business day: parallelism waits in WRK01 lower."
+  },
+  {
+    "ID": "INS05",
+    "Card": "setup",
+    "Title": "Cost threshold for parallelism",
+    "Question": "Is cost threshold for parallelism still 5?",
+    "Owner": "Us",
+    "ThenCheck": "Re-run after a business day: CXPACKET share in WRK01 lower."
+  },
+  {
+    "ID": "INS06",
+    "Card": "setup",
+    "Title": "Plan cache bloat (optimize for ad hoc workloads)",
+    "Question": "Is the plan cache full of single-use plans?",
+    "Owner": "Us",
+    "ThenCheck": "Re-run after a day: single-use MB in INS06 lower."
+  },
+  {
+    "ID": "INS07",
+    "Card": "setup",
+    "Title": "Instant file initialization",
+    "Question": "Is instant file initialization on?",
+    "Owner": "Client IT",
+    "ThenCheck": "Re-run: INS07 gone (needs a SQL Server restart to take effect)."
+  },
+  {
+    "ID": "INS08",
+    "Card": "setup",
+    "Title": "Lock pages in memory",
+    "Question": "Is lock pages in memory granted where it should be?",
+    "Owner": "Client IT",
+    "ThenCheck": "Re-run after restart: INS08 gone."
+  },
+  {
+    "ID": "INS09",
+    "Card": "setup",
+    "Title": "Priority boost is off",
+    "Question": "Is priority boost off?",
+    "Owner": "Us",
+    "ThenCheck": "Re-run after restart: INS09 gone."
+  },
+  {
+    "ID": "INS10",
+    "Card": "setup",
+    "Title": "Backup compression default",
+    "Question": "Is backup compression the default?",
+    "Owner": "Us",
+    "ThenCheck": "Next backup is smaller in msdb.dbo.backupset (compressed_backup_size)."
+  },
+  {
+    "ID": "INS11",
+    "Card": "setup",
+    "Title": "Server-wide index fill factor",
+    "Question": "Is the server-wide fill factor at the default?",
+    "Owner": "Us",
+    "ThenCheck": "Re-run: INS11 gone."
+  },
+  {
+    "ID": "INS12",
+    "Card": "setup",
+    "Title": "Windows low on memory",
+    "Question": "Has Windows signalled low physical memory recently?",
+    "Owner": "Client IT",
+    "ThenCheck": "Re-run after a day: no new low-memory signal in INS12."
+  },
+  {
+    "ID": "INS13",
+    "Card": "setup",
+    "Title": "Windows power plan",
+    "Question": "Is the Windows power plan High Performance?",
+    "Owner": "Client IT",
+    "ThenCheck": "Re-run: INS13 gone. CPU-bound queries should be measurably faster."
+  },
+  {
+    "ID": "INS14",
+    "Card": "setup",
+    "Title": "Server settings waiting for RECONFIGURE",
+    "Question": "Is a changed server setting waiting to take effect?",
+    "Owner": "Us",
+    "ThenCheck": "Re-run: INS14 gone."
+  },
+  {
+    "ID": "INS15",
+    "Card": "setup",
+    "Title": "Global trace flags",
+    "Question": "Which trace flags are on, and should they be?",
+    "Owner": "Us",
+    "ThenCheck": "Re-run after a restart: the same flags in INS15 (or none)."
+  },
+  {
+    "ID": "INS16",
+    "Card": "setup",
+    "Title": "Min server memory, lightweight pooling, affinity",
+    "Question": "Are rarely-needed server options set?",
+    "Owner": "Us",
+    "ThenCheck": "Re-run: INS16 gone."
+  },
+  {
+    "ID": "INS17",
+    "Card": "setup",
+    "Title": "SQL Server uses all the server's CPUs",
+    "Question": "Can SQL Server use every CPU the server has?",
+    "Owner": "Client IT",
+    "ThenCheck": "Re-run after the change and the restart: INS17 gone, and scheduler_count equals cpu_count in sys.dm_os_sys_info."
+  },
+  {
+    "ID": "DBC02",
+    "Card": "setup",
+    "Title": "AUTO_CLOSE is off",
+    "Question": "Is AUTO_CLOSE off?",
+    "Owner": "Us",
+    "ThenCheck": "Re-run: DBC02 gone."
+  },
+  {
+    "ID": "DBC03",
+    "Card": "setup",
+    "Title": "AUTO_SHRINK is off",
+    "Question": "Is AUTO_SHRINK off?",
+    "Owner": "Us",
+    "ThenCheck": "Re-run: DBC03 gone."
+  },
+  {
+    "ID": "DBC04",
+    "Card": "setup",
+    "Title": "Page verify uses CHECKSUM",
+    "Question": "Is page verify CHECKSUM?",
+    "Owner": "Us",
+    "ThenCheck": "Re-run: DBC04 gone."
+  },
+  {
+    "ID": "DBC05",
+    "Card": "setup",
+    "Title": "Automatic statistics are on",
+    "Question": "Are automatic statistics on?",
+    "Owner": "Us",
+    "ThenCheck": "Re-run: DBC05 gone."
+  },
+  {
+    "ID": "DBC06",
+    "Card": "setup",
+    "Title": "Compatibility level",
+    "Question": "Is the compatibility level current?",
+    "Owner": "Us",
+    "ThenCheck": "Re-run after the change and a business day: no regression in the Tuning Report."
+  },
+  {
+    "ID": "DBC07",
+    "Card": "setup",
+    "Title": "Database owner is a valid login",
+    "Question": "Does the database owner exist as a login?",
+    "Owner": "Us",
+    "ThenCheck": "Re-run: DBC07 gone."
+  },
+  {
+    "ID": "DBC09",
+    "Card": "setup",
+    "Title": "Indirect checkpoints (target recovery time)",
+    "Question": "Are indirect checkpoints in use?",
+    "Owner": "Us",
+    "ThenCheck": "Re-run: DBC09 gone."
+  },
+  {
+    "ID": "DBC10",
+    "Card": "setup",
+    "Title": "Query Store is on and recording",
+    "Question": "Is Query Store on and recording?",
+    "Owner": "Us",
+    "ThenCheck": "Re-run: DBC10 gone. The Tuning Report can run after a few days."
+  },
+  {
+    "ID": "DBC11",
+    "Card": "setup",
+    "Title": "TRUSTWORTHY is off",
+    "Question": "Is TRUSTWORTHY off?",
+    "Owner": "Us",
+    "ThenCheck": "Re-run: DBC11 gone and CLR code still runs."
+  },
+  {
+    "ID": "DBC13",
+    "Card": "setup",
+    "Title": "Database open to everyone (MULTI_USER)",
+    "Question": "Can the application connect?",
+    "Owner": "Us",
+    "ThenCheck": "Re-run: DBC13 gone and the application connects."
+  },
+  {
+    "ID": "DBC14",
+    "Card": "setup",
+    "Title": "Database scoped configurations",
+    "Question": "Does this database override the server's settings?",
+    "Owner": "Us",
+    "ThenCheck": "Context: INS04 and CFG01 read the server; DBC14 says what this database changes."
+  },
+  {
+    "ID": "CFG01",
+    "Card": "setup",
+    "Title": "Legacy cardinality estimator forced",
+    "Question": "Are there options that slow the database down?",
+    "Owner": "Us",
+    "ThenCheck": "Re-run: CFG01 gone."
+  },
+  {
+    "ID": "CPY01",
+    "Card": "setup",
+    "Title": "Where this database came from",
+    "Question": "Where was this database restored from?",
+    "Owner": "Us",
+    "ThenCheck": "Context only."
+  },
+  {
+    "ID": "CPY02",
+    "Card": "setup",
+    "Title": "Collation matches the server",
+    "Question": "Does the collation match the server?",
+    "Owner": "Vendor",
+    "ThenCheck": "Decide first: collation is a project."
+  },
+  {
+    "ID": "CPY04",
+    "Card": "setup",
+    "Title": "Users without a matching login (orphaned)",
+    "Question": "Are there users without a login?",
+    "Owner": "Us",
+    "ThenCheck": "Re-run: CPY04 gone."
+  },
+  {
+    "ID": "CPY06",
+    "Card": "setup",
+    "Title": "CLR code can run",
+    "Question": "Can the CLR code run?",
+    "Owner": "Us",
+    "ThenCheck": "A procedure that uses the CLR code runs without error."
+  },
+  {
+    "ID": "MNT01",
+    "Card": "upkeep",
+    "Title": "SQL Server Agent is running",
+    "Question": "Is SQL Server Agent running and automatic?",
+    "Owner": "Client IT",
+    "ThenCheck": "Re-run: MNT01 gone."
+  },
+  {
+    "ID": "MNT02",
+    "Card": "upkeep",
+    "Title": "Failed Agent jobs (last 7 days)",
+    "Question": "Did any Agent job fail in the last 7 days?",
+    "Owner": "Us",
+    "ThenCheck": "Re-run after 7 days: MNT02 gone."
+  },
+  {
+    "ID": "MNT03",
+    "Card": "upkeep",
+    "Title": "Index / statistics maintenance job exists",
+    "Question": "Is there an index and statistics maintenance job?",
+    "Owner": "Us",
+    "ThenCheck": "Re-run after the first run: MNT03 gone and MNT04 empty."
+  },
+  {
+    "ID": "MNT04",
+    "Card": "upkeep",
+    "Title": "Out-of-date statistics",
+    "Question": "Are statistics out of date on big tables?",
+    "Owner": "Us",
+    "ThenCheck": "Re-run after the job: MNT04 empty."
+  },
+  {
+    "ID": "MNT05",
+    "Card": "upkeep",
+    "Title": "Shrinks, cache clears and file growth events (last 7 days)",
+    "Question": "Did a shrink or a cache clear run recently?",
+    "Owner": "Us",
+    "ThenCheck": "Re-run after 7 days: MNT05 gone. STO08 and WRK01 should not get worse again."
+  },
+  {
+    "ID": "MNT06",
+    "Card": "upkeep",
+    "Title": "Crashes (memory dumps) and severe errors",
+    "Question": "Has SQL Server crashed (memory dump) or logged severe errors recently?",
+    "Owner": "Client IT",
+    "ThenCheck": "Re-run after 7 days: MNT06 gone."
+  },
+  {
+    "ID": "MNT07",
+    "Card": "upkeep",
+    "Title": "Alerts and an operator for corruption and severe errors",
+    "Question": "Will anyone be told about corruption or a severe error?",
+    "Owner": "Client IT",
+    "ThenCheck": "RAISERROR('Alert test' 18 1) WITH LOG reaches the operator's mailbox."
+  },
+  {
+    "ID": "MNT08",
+    "Card": "upkeep",
+    "Title": "msdb history kept for ever",
+    "Question": "Does anything prune the backup and job history?",
+    "Owner": "Us",
+    "ThenCheck": "Re-run after the first cleanup: MNT08 gone."
+  },
+  {
+    "ID": "MNT09",
+    "Card": "upkeep",
+    "Title": "A home-grown index job",
+    "Question": "Does a procedure of its own rebuild indexes on a schedule?",
+    "Owner": "Us",
+    "ThenCheck": "After a week without it: MNT09 gone, and MNT04 stays quiet."
+  },
+  {
+    "ID": "CHG01",
+    "Card": "upkeep",
+    "Title": "Changes made outside kakapo are seen",
+    "Question": "Can kakapo see the changes made outside it, for a week back?",
+    "Owner": "Us",
+    "ThenCheck": "Re-run: CHG01 gone, and the line under Recent changes names the trace's days."
+  },
+  {
+    "ID": "CHG02",
+    "Card": "upkeep",
+    "Title": "kakapo's change log is on the server",
+    "Question": "Can anyone on the server see what kakapo changed there?",
+    "Owner": "Us",
+    "ThenCheck": "Re-run: CHG02 gone, and master.dbo.kakapo_ChangeLog holds as many rows as kakapo's own log of the server."
+  },
+  {
+    "ID": "PRS01",
+    "Card": "performance",
+    "Title": "Pressure right now",
+    "Question": "Is the server short of threads, CPU or memory right now?",
+    "Owner": "Us",
+    "ThenCheck": "Re-run: PRS01 gone"
+  },
+  {
+    "ID": "PRS02",
+    "Card": "performance",
+    "Title": "Queries that gave up waiting for memory",
+    "Question": "Did queries fail waiting for memory since the restart?",
+    "Owner": "Us",
+    "ThenCheck": "Re-run after a business day: no new timeouts in PRS02."
+  },
+  {
+    "ID": "ACT01",
+    "Card": "performance",
+    "Title": "Blocking right now",
+    "Question": "Who is blocking right now?",
+    "Owner": "Us",
+    "ThenCheck": "Blocking gone and IDX11 shows which table it was on."
+  },
+  {
+    "ID": "ACT02",
+    "Card": "performance",
+    "Title": "Transactions left open",
+    "Question": "Which transactions are left open?",
+    "Owner": "Vendor",
+    "ThenCheck": "Re-run: ACT02 gone."
+  },
+  {
+    "ID": "WRK01",
+    "Card": "performance",
+    "Title": "Top wait types",
+    "Question": "What does the server wait on most?",
+    "Owner": "Us",
+    "ThenCheck": "Re-run after a business day: the top wait's share is lower."
+  },
+  {
+    "ID": "WRK02",
+    "Card": "performance",
+    "Title": "CPU pressure (signal waits)",
+    "Question": "Is the server short of CPU?",
+    "Owner": "Client IT",
+    "ThenCheck": "Re-run after a business day: signal wait share in WRK02 lower."
+  },
+  {
+    "ID": "WRK03",
+    "Card": "performance",
+    "Title": "Missing index suggestions",
+    "Question": "Which missing indexes would help most?",
+    "Owner": "Us",
+    "ThenCheck": "Never create a suggested index as it is: check the table's existing indexes first."
+  },
+  {
+    "ID": "WRK05",
+    "Card": "performance",
+    "Title": "Poison waits since restart",
+    "Question": "Have any poison waits occurred since restart?",
+    "Owner": "Us",
+    "ThenCheck": "Re-run after a business day: no new poison wait seconds in WRK05."
+  },
+  {
+    "ID": "WRK06",
+    "Card": "performance",
+    "Title": "Deadlocks",
+    "Question": "How often does the server deadlock?",
+    "Owner": "Us",
+    "ThenCheck": "Re-run after 7 days: deadlocks per day in WRK06 lower."
+  },
+  {
+    "ID": "WRK08",
+    "Card": "performance",
+    "Title": "CPU over the last four hours",
+    "Question": "Who used the CPU: SQL Server or something else on the box?",
+    "Owner": "Client IT",
+    "ThenCheck": "Re-run after a business day: other processes under 25% in WRK08."
+  },
+  {
+    "ID": "SRV04",
+    "Card": "performance",
+    "Title": "Which databases use the server",
+    "Question": "Is this database the busy one on the server?",
+    "Owner": "Us",
+    "ThenCheck": "Context: if another database is busier, choose that database and check it too."
+  },
+  {
+    "ID": "SRV07",
+    "Card": "performance",
+    "Title": "Plans compiled per batch",
+    "Question": "Does the server compile a plan for too many batches?",
+    "Owner": "Vendor",
+    "ThenCheck": "Re-run after a day: compile share in SRV07 lower once the code uses parameters."
+  },
+  {
+    "ID": "QRY01",
+    "Card": "performance",
+    "Title": "Costliest queries",
+    "Question": "Which queries in this database cost the most, and why?",
+    "Owner": "Us",
+    "ThenCheck": "Re-run after a business day: the query's share is lower"
+  },
+  {
+    "ID": "DLK01",
+    "Card": "performance",
+    "Title": "Deadlock report",
+    "Question": "Which procedures deadlock with each other?",
+    "Owner": "Us",
+    "ThenCheck": "Re-run after a week: fewer deadlocks for the top pair"
+  },
+  {
+    "ID": "BLK01",
+    "Card": "performance",
+    "Title": "Blocking history",
+    "Question": "What blocked users this week, and how often?",
+    "Owner": "Us",
+    "ThenCheck": "Re-run after a week: fewer occurrences for the top blocker"
+  },
+  {
+    "ID": "IDX14",
+    "Card": "design",
+    "Title": "Foreign keys without an index",
+    "Question": "Which foreign keys make deletes read a whole table?",
+    "Owner": "Us",
+    "ThenCheck": "Re-run: IDX14 gone for that key; deletes on the parent table faster (the tuning report, when the deletes are in Query Store)."
+  },
+  {
+    "ID": "IDX04",
+    "Card": "design",
+    "Title": "Duplicate indexes",
+    "Question": "Which indexes copy another one?",
+    "Owner": "Us",
+    "ThenCheck": "Re-run: IDX04 gone for that table; the keeper's reads went up by what the copy had."
+  },
+  {
+    "ID": "DES01",
+    "Card": "design",
+    "Title": "Tables without a primary key",
+    "Question": "Which tables have no primary key?",
+    "Owner": "Vendor",
+    "ThenCheck": "Re-run: DES01 gone for that table."
+  },
+  {
+    "ID": "DEC01",
+    "Card": "decisions",
+    "Title": "Row versioning (READ COMMITTED SNAPSHOT)",
+    "Question": "Should this database let readers use row versions instead of waiting for writers?",
+    "Owner": "Us",
+    "ThenCheck": "After a few working days: the row says On and TMP03 is not raised; the tuning report's lock threads waiting went down."
+  }
+]
