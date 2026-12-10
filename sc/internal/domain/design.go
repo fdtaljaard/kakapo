@@ -21,6 +21,8 @@ type DesignFacts struct {
 	// Error says nothing could be read; the card is grey.
 	Error     string
 	ServerNow time.Time
+	// UTCOffsetMinutes is the server's offset from UTC, so the card's as-of is a real moment (AsOf).
+	UTCOffsetMinutes int
 
 	// ForeignKeys are the enabled foreign keys whose columns lead no index of the referencing table,
 	// for every referenced table (collect.ReadUnindexedForeignKeys with no table list), each with the
@@ -53,6 +55,13 @@ type DesignFacts struct {
 	// section 1), for DES01; NoKeyError says they could not be read.
 	NoKeyTables []NoKeyTableFact
 	NoKeyError  string
+}
+
+// AsOf is ServerNow in UTC, as the other cards give theirs. The windows and ages on the card stay on
+// the server's own clock.
+func (f DesignFacts) AsOf() time.Time {
+	t := f.ServerNow.Add(-time.Duration(f.UTCOffsetMinutes) * time.Minute)
+	return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), time.UTC)
 }
 
 // UsageWindowFacts are the moments the use and operational counters of a database start from: SQL
@@ -271,7 +280,7 @@ func BuildDesignCard(f DesignFacts, def CardDef) (Card, []Finding, []CheckStatus
 	findings = append(append(append(findings, idx14...), idx04...), des01...)
 	checks := designChecks(findings, fkSkipped, dupSkipped, keySkipped)
 	c.Facts = designFacts(f, w, windowOK, idx14, groups, fkSkipped, dupSkipped)
-	asOf := f.ServerNow
+	asOf := f.AsOf()
 	c.AsOf = &asOf
 
 	// DES01's Info findings (a unique clustered index, a key in all but name) are listed, not to do.

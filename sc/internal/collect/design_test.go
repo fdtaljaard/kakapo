@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"sqlmonitor/internal/domain"
 )
@@ -82,6 +83,12 @@ func TestDesignLive(t *testing.T) {
 	if f.ForeignKeysError != "" || f.CountsError != "" || f.DeletesError != "" || f.WindowError != "" || f.StartedAt.IsZero() || f.ServerNow.IsZero() {
 		t.Fatalf("design facts %+v", f)
 	}
+	// The as-of is a real moment: the server's clock with its offset taken off is this machine's UTC, give
+	// or take the two clocks. A server clock read as UTC would be off by its whole offset.
+	if apart := time.Since(f.AsOf()); apart < -10*time.Minute || apart > 10*time.Minute {
+		t.Errorf("as of %v is %v from now (server now %v, offset %d minutes)", f.AsOf(), apart, f.ServerNow, f.UTCOffsetMinutes)
+	}
+	t.Logf("server now %s, offset %d minutes, as of %s", f.ServerNow.Format("15:04:05"), f.UTCOffsetMinutes, f.AsOf().Format(time.RFC3339))
 	t.Logf("%d enabled foreign keys, %d without an index, %d tables, started %v, created %v",
 		f.EnabledForeignKeys, len(f.ForeignKeys), f.UserTables, f.StartedAt, f.CreateDate)
 

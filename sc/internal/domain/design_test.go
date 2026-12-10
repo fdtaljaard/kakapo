@@ -43,6 +43,21 @@ func TestDesignCatalogueAndDef(t *testing.T) {
 }
 
 // Fires with deletes and 10,000 rows; not at 9,999; not without deletes (in the fold instead).
+// The card's as-of is the server's clock in UTC, as the other cards give theirs: a server two hours
+// ahead of UTC that read at 10:00 read at 08:00 UTC. The ages on the card stay on the server's clock.
+func TestDesignAsOfIsUTC(t *testing.T) {
+	f := dfacts()
+	f.UTCOffsetMinutes = 120
+	c, _, _ := BuildDesignCard(f, designDef)
+	if want := time.Date(2026, 11, 8, 8, 0, 0, 0, time.UTC); c.AsOf == nil || !c.AsOf.Equal(want) {
+		t.Errorf("asOf %v, want %v (server time in UTC)", c.AsOf, want)
+	}
+	at, _, _ := BuildDesignCard(dfacts(), designDef)
+	if c.Verdict != at.Verdict || c.StatusText != at.StatusText {
+		t.Errorf("the offset changed the card: %q / %q", c.Verdict, at.Verdict)
+	}
+}
+
 func TestIDX14Fires(t *testing.T) {
 	f := dfacts()
 	f.ForeignKeys[1].RefDeletes = 10

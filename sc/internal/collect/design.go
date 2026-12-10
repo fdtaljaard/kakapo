@@ -26,7 +26,7 @@ import (
 // stays cached, so they are "at least"); the window, SQL Server's start
 // (sys.dm_os_sys_info, else tempdb's creation when that needs a permission the login lacks) and this
 // database's create_date (sp_IndexCleanup.sql 1990-2005). Result sets: one row (GETDATE(), the errors,
-// the counts, the start, the creation), the deletes per object.
+// the counts, the start, the creation, the server's offset from UTC in minutes), the deletes per object.
 var designQuery = TagStatements(`SET NOCOUNT ON;
 DECLARE @now datetime = GETDATE(), @countsErr nvarchar(2048), @deletesErr nvarchar(2048), @windowErr nvarchar(2048),
         @fks int, @tables int, @start datetime, @created datetime;
@@ -73,7 +73,8 @@ BEGIN CATCH
     SET @windowErr = ERROR_MESSAGE();
 END CATCH;
 
-SELECT @now, @countsErr, ISNULL(@fks, 0), ISNULL(@tables, 0), @deletesErr, @windowErr, @start, @created;
+SELECT @now, @countsErr, ISNULL(@fks, 0), ISNULL(@tables, 0), @deletesErr, @windowErr, @start, @created,
+       DATEPART(TZOFFSET, SYSDATETIMEOFFSET());
 SELECT object_id, deletes FROM @deletes;`)
 
 // objectsXML is the <o i="id"/> list of the keys' referenced tables, each once.
@@ -132,7 +133,8 @@ func ReadDesignFacts(ctx context.Context, db *sql.DB, database string) (domain.D
 	}
 	var countsErr, deletesErr, windowErr sql.NullString
 	var now, start, create sql.NullTime
-	if err := rows.Scan(&now, &countsErr, &f.EnabledForeignKeys, &f.UserTables, &deletesErr, &windowErr, &start, &create); err != nil {
+	if err := rows.Scan(&now, &countsErr, &f.EnabledForeignKeys, &f.UserTables, &deletesErr, &windowErr, &start, &create,
+		&f.UTCOffsetMinutes); err != nil {
 		return f, err
 	}
 	f.CountsError, f.DeletesError, f.WindowError = countsErr.String, deletesErr.String, windowErr.String
