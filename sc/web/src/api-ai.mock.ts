@@ -227,7 +227,16 @@ function mockAnswer(ask: AskBody): AskResult {
       (conversation ? `This is question ${asked} of this conversation. ` : "") +
       (read.length > 0 ? `I read ${read.map((k) => k.name).join(" and ")} first. ` : "") +
       (page ? `The page you sent is "${page.title.trim()}", ${page.text.length} characters, and begins: ${page.text.trim().split("\n")[0]}\n\n` : "No page came with the question. ") +
-      "With a real key the SQL agent answers here, in plain words, from the page, the skills that apply and kakapo's own record of its checks.",
+      "With a real key the SQL agent answers here, in plain words, from the page, the skills that apply and kakapo's own record of its checks.\n\n" +
+      // The agent writes Markdown: one of everything the panel draws, and an image and a link, which it does not.
+      "## What an answer can look like\n\n" +
+      "The log is **not** backed up, and `sp_who2` shows who is connected.\n\n" +
+      "- A point\n- Another, with a part of its own\n  - the part\n\n" +
+      "1. Do this first\n2. Then this\n\n" +
+      "```sql\nSELECT name, recovery_model_desc FROM sys.databases WHERE recovery_model_desc = 'FULL' ORDER BY name;\n```\n\n" +
+      "| Database | Recovery | Last log backup |\n| --- | --- | --- |\n| Sales | FULL | 3 days ago |\n| Stock | SIMPLE | not needed |\n\n" +
+      "> A quoted line.\n\n" +
+      "An image is not drawn: ![a picture](https://example.invalid/picture.png) and a link is shown with its address: [Microsoft's page](https://learn.microsoft.com/sql).",
     model, rounds: read.length + 1, inputTokens: 1840, outputTokens: 212,
     skillsRead: read.map((k) => k.name),
     skillsSaved: [],

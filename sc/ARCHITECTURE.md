@@ -253,8 +253,12 @@ shows with `usePageText(title, text)`: the title is kakapo's own name for the pa
 kakapo wrote (section 6); nothing is read from the screen itself, and a screen with no such text registers
 nothing. The panel names the page above the question box each time it will be sent and lets the person
 take it off; "Explain this page" asks a question the server words (`explain`, `explainQuestion`). On a page
-about another server or database the next question starts a new conversation. Answers are drawn as plain
-text. What registers what:
+about another server or database the next question starts a new conversation. An answer is drawn as the
+Markdown the agent writes (`components/answer-text.tsx`, on the Skills screen too; `react-markdown` with
+`remark-gfm`), under rules kept in `lib/answer-markdown.ts` because an answer is built from text that comes
+from a SQL Server and from people: an image is not drawn (drawing one fetches its address), a link is its
+words with the address beside them and cannot be clicked, and HTML in an answer is never HTML. The person's
+own question stays plain text. What registers what:
 
 | Screen | Title | Text |
 |---|---|---|
@@ -425,7 +429,7 @@ The loop (`ai/agent.go`) is not touched.
 | A real server | Live tests in `collect` and `service`, skipped unless `SQLMONITOR_TEST_HOST` (and usually `SQLMONITOR_TEST_DB`) is set; each phase's own switch (`SQLMONITOR_TEST_5W`, `SQLMONITOR_TEST_TOKEN`, ...) is named in its test |
 | Screens without a server | Mock mode (section 6) |
 | A Copy text (a finding's, a decision's, the plan's, a page's) | `domain/handover_test.go`; on a real server, `service/handover_live_test.go` (every finding sent has its text, and so have the plan, each decision and the blocking page; no stored card read or report has one, as far as that server has findings in them) |
-| The frontend's tests | `npm test` in `web` (node's own runner over `scripts/handover.test.ts` and `scripts/ask-stream.test.ts`): what the page still does about Copy (its joins, the card's page text for the assistant among them, and the Copy script), the three rules it shares with Go's text (a finding's object, the server machine's words, the maintenance plan's words), pinned with the same cases, and the reader of the ask's stream cut at every place (`lib/ask-stream.ts`) |
+| The frontend's tests | `npm test` in `web` (node's own runner over `scripts/handover.test.ts`, `scripts/ask-stream.test.ts` and `scripts/answer-markdown.test.ts`): what the page still does about Copy (its joins, the card's page text for the assistant among them, and the Copy script), the three rules it shares with Go's text (a finding's object, the server machine's words, the maintenance plan's words), pinned with the same cases, the reader of the ask's stream cut at every place (`lib/ask-stream.ts`), and an answer's Markdown: drawn as elements, with no image, no link to click and no HTML (`lib/answer-markdown.ts`) |
 
 On push and on a pull request GitHub runs the same script on a Windows runner (`.github/workflows/check.yml`
 at the repository root). The live tests do not run there: nothing sets `SQLMONITOR_TEST_HOST`. `gofmt` is

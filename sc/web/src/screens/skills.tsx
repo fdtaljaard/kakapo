@@ -13,6 +13,7 @@ import {
   type SkillScope,
 } from "@/api-ai"
 import { type Server } from "@/api"
+import { AnswerText } from "@/components/answer-text"
 import { PageShell } from "@/components/page-shell"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
@@ -358,7 +359,7 @@ function AskCard({
         )}
         {result && (
           <div className="grid gap-2">
-            <p className="whitespace-pre-wrap">{result.answer}</p>
+            <AnswerText text={result.answer} />
             {result.skillsSaved.length > 0 && (
               <p className="text-sm">
                 Learned:{" "}

@@ -3,6 +3,7 @@ import { Link, useLocation } from "react-router-dom"
 import { CircleQuestionMark, FileText, Loader2, RotateCcw, Square, X, XCircle } from "lucide-react"
 
 import { aiApi, type AISettings } from "@/api-ai"
+import { AnswerText } from "@/components/answer-text"
 import { Button } from "@/components/ui/button"
 import { useAssistant, type Turn } from "@/lib/assistant"
 import { aiPath, skillsPath } from "@/lib/paths"
@@ -137,7 +138,7 @@ function TurnView({ turn }: { turn: Turn }) {
           </p>
         )}
       </div>
-      {turn.text && <p className="break-words whitespace-pre-wrap">{turn.text}</p>}
+      {turn.text && <AnswerText text={turn.text} />}
       {turn.state === "asking" && (
         <p className="flex items-center gap-1.5 text-muted-foreground" role="status">
           <Loader2 className="size-3.5 animate-spin" />

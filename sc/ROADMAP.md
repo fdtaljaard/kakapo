@@ -95,7 +95,7 @@ last). Each tool is a tool over something the service already does.
    stream route refusing in kakapo's own words through the guard. The database page's new text was read
    on the test server (about 4,000 characters) and its card counts reworded to the card's own. Not seen:
    any real call to Anthropic, so the panel has never drawn a real answer, and a streamed answer through
-   a real browser (mock mode does not use the route; the route's events are seen in Go tests). Not built: answers drawn as anything but plain text; an Explain
+   a real browser (mock mode does not use the route; the route's events are seen in Go tests). Answers are drawn as Markdown since 2026-12-11 (headings, lists, code, tables; no image, no link to click, no HTML), seen in `npm test` and in mock mode, not on a real answer. Not built: an Explain
    button on one finding; a skill built from a conversation (the agent proposes, a person saves); a
    conversation kept past kakapo's exit, or its id in `ai_call`.
 5. Case-file history: earlier reads, changes and decisions. Built 2026-12-11: one tool, `read_history`,
