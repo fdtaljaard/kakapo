@@ -29,8 +29,11 @@ import (
 
 // What each method of AgentReach changes.
 var agentReachChanges = map[string]string{
-	"Skills":         "nothing: reads skills from the case file",
-	"SaveAgentSkill": "the case file: writes one skill version, marked as the agent's",
+	"Skills":          "nothing: reads skills from the case file",
+	"SaveAgentSkill":  "the case file: writes one skill version, marked as the agent's",
+	"CardReadHistory": "nothing: reads a card's stored reads of one database from the case file",
+	"ChangeHistory":   "nothing: reads the What changed? list from the case file, never SQL Server",
+	"Decisions":       "nothing: reads a database's decision records from the case file",
 }
 
 // What each of the agent's tools changes.
@@ -38,6 +41,8 @@ var agentToolChanges = map[string]string{
 	"read_skill": "nothing: reads a skill already loaded for this ask",
 	"save_skill": "the case file: one skill version, through SaveAgentSkill",
 	"read_check": "nothing: reads kakapo's own record of a check, which is compiled into the program",
+	"read_history": "nothing: reads the case file's history of the ask's own server and database, through " +
+		"CardReadHistory, ChangeHistory and Decisions",
 }
 
 func TestAgentReachCannotApplyAFix(t *testing.T) {
@@ -88,6 +93,21 @@ func (r *recordingReach) SaveAgentSkill(_ context.Context, serverID int64, datab
 	return domain.Skill{Name: d.Name, Scope: d.Scope, ServerID: serverID, Database: database, Version: 1}, nil
 }
 
+func (r *recordingReach) CardReadHistory(context.Context, int64, string, domain.CardID) ([]domain.StoredCardRead, int, error) {
+	r.calls = append(r.calls, "CardReadHistory")
+	return nil, 0, nil
+}
+
+func (r *recordingReach) ChangeHistory(context.Context, int64, string) ([]domain.AuditRow, error) {
+	r.calls = append(r.calls, "ChangeHistory")
+	return nil, nil
+}
+
+func (r *recordingReach) Decisions(context.Context, int64, string) ([]domain.DecisionRecord, error) {
+	r.calls = append(r.calls, "Decisions")
+	return nil, nil
+}
+
 // Every tool the agent has, in the widest ask there is (a database on a server), is run once: each is
 // on the list, and all they reach of kakapo is what the list says.
 func TestNoAgentToolAppliesAFix(t *testing.T) {
@@ -97,9 +117,10 @@ func TestNoAgentToolAppliesAFix(t *testing.T) {
 	tools := agentTools(reach, 1, "Sales", skills, use)
 
 	inputs := map[string]string{
-		"read_skill": `{"name":"month-end-load"}`,
-		"save_skill": `{"name":"backup-window","description":"When backups may run.","scope":"database","body":"At 02:00.","note":"said so"}`,
-		"read_check": `{"id":"INS02"}`,
+		"read_skill":   `{"name":"month-end-load"}`,
+		"save_skill":   `{"name":"backup-window","description":"When backups may run.","scope":"database","body":"At 02:00.","note":"said so"}`,
+		"read_check":   `{"id":"INS02"}`,
+		"read_history": `{"what":"backups"}`,
 	}
 	names := []string{}
 	for _, tool := range tools {
@@ -124,13 +145,13 @@ func TestNoAgentToolAppliesAFix(t *testing.T) {
 		}
 	}
 	sort.Strings(names)
-	if want := []string{"read_check", "read_skill", "save_skill"}; !reflect.DeepEqual(names, want) {
+	if want := []string{"read_check", "read_history", "read_skill", "save_skill"}; !reflect.DeepEqual(names, want) {
 		t.Errorf("the agent's tools are %v, the list says %v", names, want)
 	}
-	if want := []string{"SaveAgentSkill"}; !reflect.DeepEqual(reach.calls, want) {
+	if want := []string{"SaveAgentSkill", "CardReadHistory"}; !reflect.DeepEqual(reach.calls, want) {
 		t.Errorf("the tools reached %v of kakapo, want %v", reach.calls, want)
 	}
-	if len(use.skillsRead) != 1 || len(use.skillsSaved) != 1 || len(use.checksRead) != 1 {
+	if len(use.skillsRead) != 1 || len(use.skillsSaved) != 1 || len(use.checksRead) != 1 || len(use.historyRead) != 1 {
 		t.Errorf("what the tools did was not noted: %+v", use)
 	}
 }
@@ -232,6 +253,9 @@ func TestAgentToolRefusals(t *testing.T) {
 			`You cannot save into scope "database" for this question. Use one of: global, server.`},
 		{"read_check", `{"id":"XYZ99"}`, `There is no check with the id "XYZ99". Use an id from the list of kakapo's checks.`},
 		{"read_check", `{"id":7}`, "The input was not valid: "},
+		{"read_history", `{"what":"everything"}`,
+			`There is no history named "everything". Use one of: changes, decisions, backups, setup, storage, upkeep, performance, design.`},
+		{"read_history", `{"what":7}`, "The input was not valid: "},
 	} {
 		tool := byName[c.tool]
 		if _, err := tool.Run(context.Background(), json.RawMessage(c.input)); err == nil || !strings.HasPrefix(err.Error(), c.want) {

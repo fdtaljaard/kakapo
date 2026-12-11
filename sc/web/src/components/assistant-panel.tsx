@@ -125,7 +125,7 @@ function Intro({ ai }: { ai: AISettings }) {
 
 function TurnView({ turn }: { turn: Turn }) {
   const r = turn.result
-  const read = r ? [...r.checksRead.map((c) => `the check ${c}`), ...r.skillsRead.map((k) => `the skill ${k}`)] : []
+  const read = r ? [...r.checksRead.map((c) => `the check ${c}`), ...r.skillsRead.map((k) => `the skill ${k}`), ...r.historyRead] : []
   return (
     <div className="mb-4 grid gap-1.5 text-sm">
       <div className="justify-self-end rounded-lg bg-muted px-3 py-1.5">

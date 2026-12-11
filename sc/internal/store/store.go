@@ -248,6 +248,9 @@ var migrations = []string{
 	 ALTER TABLE ai_call ADD COLUMN IF NOT EXISTS checks_read VARCHAR;
 	 ALTER TABLE ai_call ADD COLUMN IF NOT EXISTS page_title VARCHAR;
 	 ALTER TABLE ai_call ADD COLUMN IF NOT EXISTS page_chars INTEGER;`,
+	// 18: what an ask to the AI read of kakapo's stored history of the server (ROADMAP, the AI, item 5),
+	// one to a line, as the answer says it.
+	`ALTER TABLE ai_call ADD COLUMN IF NOT EXISTS history_read VARCHAR;`,
 }
 
 // InstallID returns the id of this data file, made once on first use. Stored passwords are

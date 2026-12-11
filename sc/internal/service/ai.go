@@ -336,6 +336,8 @@ type AgentAnswer struct {
 	SkillsSaved []domain.Skill `json:"skillsSaved"`
 	// ChecksRead are the checks whose records the agent read, each by its title and card.
 	ChecksRead []string `json:"checksRead"`
+	// HistoryRead is what the agent read of kakapo's stored history of the server, in words for the person.
+	HistoryRead []string `json:"historyRead"`
 	// Page is the title of the page the question was asked about; "" for none.
 	Page string `json:"page"`
 	// Conversation is the id of the kept conversation this answer belongs to; "" for a question on its own.
@@ -406,14 +408,15 @@ type AgentEvent struct {
 }
 
 // Ask asks the SQL agent a question: on its own, or as the next one of a conversation (conversation.go).
-// The agent has the skills of in.Server and in.Database and kakapo's own record of its checks. Without
-// a page it is told only "this server" and "this database". Each ask writes one ai_call row, which
+// The agent has the skills of in.Server and in.Database and kakapo's own record of its checks, and,
+// where it cannot save a skill, the case file's history of that place (ai_history.go). Without a page
+// it is told only "this server" and "this database", though the history it reads can name them. Each ask writes one ai_call row, which
 // keeps a page's title and size and never its text. The answer carries what was done even when err is
 // set, so a skill saved before a failure is still reported. tell, when it is not nil, is told the
 // answer as it is written and what the agent does on the way; the answer returned is the whole of it
 // either way.
 func (a *AI) Ask(ctx context.Context, in AgentAsk, tell func(AgentEvent)) (AgentAnswer, error) {
-	out := AgentAnswer{SkillsRead: []string{}, SkillsSaved: []domain.Skill{}, ChecksRead: []string{}}
+	out := AgentAnswer{SkillsRead: []string{}, SkillsSaved: []domain.Skill{}, ChecksRead: []string{}, HistoryRead: []string{}}
 	question := strings.TrimSpace(in.Question)
 	if in.Explain {
 		question = explainQuestion
@@ -477,6 +480,7 @@ func (a *AI) Ask(ctx context.Context, in AgentAsk, tell func(AgentEvent)) (Agent
 	out.SkillsRead = append(out.SkillsRead, use.skillsRead...)
 	out.SkillsSaved = append(out.SkillsSaved, use.skillsSaved...)
 	out.ChecksRead = append(out.ChecksRead, use.checksRead...)
+	out.HistoryRead = append(out.HistoryRead, use.historyRead...)
 	if err == nil {
 		if sent.Text != "" {
 			conv.lastPage = page
@@ -487,7 +491,7 @@ func (a *AI) Ask(ctx context.Context, in AgentAsk, tell func(AgentEvent)) (Agent
 	call := store.AICall{Purpose: "agent", Model: res.Model, ServerID: in.Server, Database: in.Database, Rounds: res.Rounds,
 		InputTokens: res.InputTokens, OutputTokens: res.OutputTokens, SkillsRead: out.SkillsRead,
 		Question: question, Answer: res.Answer, Access: string(level), ChecksRead: out.ChecksRead,
-		PageTitle: page.Title, PageChars: utf8.RuneCountInString(sent.Text)}
+		PageTitle: page.Title, PageChars: utf8.RuneCountInString(sent.Text), HistoryRead: out.HistoryRead}
 	for _, k := range out.SkillsSaved {
 		call.SkillsSaved = append(call.SkillsSaved, k.Name)
 	}

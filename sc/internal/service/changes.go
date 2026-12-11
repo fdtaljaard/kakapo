@@ -114,37 +114,10 @@ func (s *Service) Changes(ctx context.Context, serverID int64, q ChangesQuery) (
 	}
 	page.From, page.To = from, to
 
-	reads, err := s.store.BaselineReads(ctx, serverID)
+	rows, reads, baselines, err := s.storedAuditRows(ctx, serverID, flags, serverLog)
 	if err != nil {
 		return page, err
 	}
-	ids, seenID := []int64{}, map[int64]bool{}
-	for _, r := range reads {
-		if !seenID[r.BaselineID] {
-			seenID[r.BaselineID] = true
-			ids = append(ids, r.BaselineID)
-		}
-	}
-	baselines, err := s.store.Baselines(ctx, serverID, ids)
-	if err != nil {
-		return page, err
-	}
-	changes := domain.SettingChangesOf(reads, baselines)
-	qs, err := s.store.QueryStoreReadOnlyChanges(ctx, serverID)
-	if err != nil {
-		return page, err
-	}
-	changes = append(changes, qs...)
-	logRows, err := s.store.ListActionLog(ctx, serverID)
-	if err != nil {
-		return page, err
-	}
-	seen, err := s.store.ListAuditChanges(ctx, serverID)
-	if err != nil {
-		return page, err
-	}
-	rows := domain.BuildAuditRows(domain.AuditInputs{Changes: changes, Actions: domain.GroupActions(logRows), Seen: seen, Context: flags,
-		Others: domain.ServerOnlyActions(serverLog, logRows), Losses: s.changeLogSync(ctx, serverID).Losses})
 	inWindow := domain.FilterAuditRows(rows, "", false, from, to)
 	if len(reads) > 0 {
 		w := reads[0].ReadAt
@@ -173,6 +146,48 @@ func (s *Service) Changes(ctx context.Context, serverID int64, q ChangesQuery) (
 		return page, err
 	}
 	return page, nil
+}
+
+// storedAuditRows are the What changed? list of a server built from the case file alone, newest first:
+// the setting changes between every two stored baseline reads, kakapo's own log, the changes seen on
+// the server and recorded by hand, and the rows kakapo's change log on the server lost. flags and
+// serverLog are what the screen read live beside them (the last log backups, kakapo's change log on
+// the server); empty, nothing is read for them. It also returns the baseline reads and snapshots it
+// was built from. It reads only the store.
+func (s *Service) storedAuditRows(ctx context.Context, serverID int64, flags domain.FlagContext, serverLog []domain.ActionLogRow) (
+	[]domain.AuditRow, []domain.BaselineReadRow, map[int64]domain.Baseline, error) {
+	reads, err := s.store.BaselineReads(ctx, serverID)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	ids, seenID := []int64{}, map[int64]bool{}
+	for _, r := range reads {
+		if !seenID[r.BaselineID] {
+			seenID[r.BaselineID] = true
+			ids = append(ids, r.BaselineID)
+		}
+	}
+	baselines, err := s.store.Baselines(ctx, serverID, ids)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	changes := domain.SettingChangesOf(reads, baselines)
+	qs, err := s.store.QueryStoreReadOnlyChanges(ctx, serverID)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	changes = append(changes, qs...)
+	logRows, err := s.store.ListActionLog(ctx, serverID)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	seen, err := s.store.ListAuditChanges(ctx, serverID)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	rows := domain.BuildAuditRows(domain.AuditInputs{Changes: changes, Actions: domain.GroupActions(logRows), Seen: seen, Context: flags,
+		Others: domain.ServerOnlyActions(serverLog, logRows), Losses: s.changeLogSync(ctx, serverID).Losses})
+	return rows, reads, baselines, nil
 }
 
 // memoryLine is the memory line of the window: every read's memory and the cap in force, at most

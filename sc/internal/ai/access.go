@@ -33,8 +33,8 @@ type AccessLevel struct {
 var AccessLevels = []AccessLevel{
 	{
 		ID: AccessStrict, Name: "Strict read-only", Built: true,
-		Sees:   "Your question, the page of kakapo you ask it about, its skills and kakapo's own record of each of its checks. It cannot ask SQL Server anything.",
-		Leaves: "Your question, the name and description of every skill that applies, and the full text of each skill it reads go to Anthropic, with kakapo's own text about its checks. When you ask about a page, so does that page's text, as kakapo wrote it for the page's Copy buttons: it names the server, the database and its objects, and can hold query text and the names of logins, programs and machines. In the assistant's panel each next question is sent with the questions and answers before it.",
+		Sees:   "Your question, the page of kakapo you ask it about, its skills, kakapo's own record of each of its checks, and, in the assistant's panel or with a page, what kakapo has kept about the server and database you ask about: its earlier reads of a card, what changed and what kakapo applied, and the decisions recorded. It cannot ask SQL Server anything.",
+		Leaves: "Your question, the name and description of every skill that applies, and the full text of each skill it reads go to Anthropic, with kakapo's own text about its checks. When you ask about a page, so does that page's text, as kakapo wrote it for the page's Copy buttons: it names the server, the database and its objects, and can hold query text and the names of logins, programs and machines. When it reads what kakapo has kept about the server, that goes too: earlier findings, what changed and who changed it, and the decisions recorded with the reasons people gave, naming the server, the database, its objects, and the logins and machines involved. In the assistant's panel each next question is sent with the questions and answers before it.",
 	},
 	{
 		ID: AccessRead, Name: "Read-only",

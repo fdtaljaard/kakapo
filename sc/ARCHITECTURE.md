@@ -161,14 +161,15 @@ Phase 5y, as reshaped by step 3 of the review (2026-12-09):
   read, the page's title and size). It lives in package `service` because its errors are `service` errors
   and `service` already imports `ai`. `NewAI` takes the `ai.Endpoint`: `main` passes the empty one, which is
   Anthropic, and only tests pass a stand-in's.
-- **`service.AgentReach`** is everything of kakapo the agent's tools can reach: today, reading skills and
-  saving a skill the agent wrote. `*Service` satisfies it, and `main` passes the service in. It is a narrow
+- **`service.AgentReach`** is everything of kakapo the agent's tools can reach: today, reading skills,
+  saving a skill the agent wrote, and reading the case file's history (a card's stored reads, the What
+  changed? list built from the store, a database's decision records). `*Service` satisfies it, and `main` passes the service in. It is a narrow
   interface `service` defines for itself where the AI meets it, as the review recommends (5.7); the only
   other one is `Busy` (`service/runs.go`).
 - **Skills** are case-file data like any other and stay on `Service` (`service/ai.go`, lower half).
 
-The agent has three tools, all at the strict level, and no access to SQL Server: `read_skill`,
-`save_skill`, and `read_check`, which hands it kakapo's own record of a check (`domain.CheckKnowledge`: the
+The agent has four tools, all at the strict level, and no access to SQL Server: `read_skill`,
+`save_skill`, `read_history` (below), and `read_check`, which hands it kakapo's own record of a check (`domain.CheckKnowledge`: the
 record's text and the fixes kakapo offers for it). Every ask lists the checks by id and title
 (`domain.CheckList`, about 3,600 characters) ahead of the skills, so the agent can pick a record. The
 knowledge is the same records the app's own texts use (`domain/knowledge_<card>.go`), read straight from
@@ -191,9 +192,36 @@ ask that carries a page, and every kept conversation, since a page can come with
 sent without the tool, and its context says the agent cannot save from here (`conversationFor` in
 `service/conversation.go`, `TestNoSkillIsSavedWhereAPageCanReach`). A skill the agent proposes in the
 panel for a person to save is not built. Without a page the agent is told only "this server" and "this database"; a page's text names
-the server, the database and what is on them, and the AI screen says so. `ai_call` keeps, for each ask, the
+the server, the database and what is on them, and so can the history in a conversation without a page;
+the AI screen says so. `ai_call` keeps, for each ask, the
 access level, the checks read, and the page's title and size (not its text). The assistant's panel is
 what sends a page (below); the AI screen's and the Skills screen's question boxes send none.
+
+**The case file's history** (`service/ai_history.go`) is what kakapo kept about the ask's own server and
+database, read by `read_history` with one field, `what`: `changes`, `decisions`, or a card's id. It takes no
+server and no database: it uses the ones the ask is about, and an ask about no server is told so and
+reads nothing. Each kind is read from the store only and said in words kakapo already has. `changes` is
+the What changed? list built from the case file alone (`storedAuditRows`, the half of `Service.Changes`
+that reads no server), each row as the screen's Copy line (`AuditRow.Line`): for a database's question the
+server-wide rows and that database's own, never another database's; for a question about the server as a
+whole, every row, as the What changed? page it is asked from lists them. `decisions` are the database's decision records
+(`Service.Decisions`), each as the decision row says it (`domain.DecisionHistoryLine` over `RecordLine`).
+A card's id gives that card's stored reads of the database (`store.CardReads`): each read's head as the
+database page's text says a card (`domain.CardReadHead`), the newest read's findings as their full blocks
+(`FindingHandover`, written at read time, so the case file still keeps no Copy text) and the earlier
+reads' as their first lines. A block names the database as its place, without the server (its own name is
+read live, and nothing is read live here), but a finding about the server itself names it as its object,
+and a change's line names it where kakapo's own log wrote it ("... on SQL01"). So the history names
+the server, the database, its objects and the logins and machines involved, as a page's text does, and
+the strict level's words on the AI screen say so. The context of an ask that has the tool says what it
+reads and that it is what was found then (`historyWords`). An ask about the server with no database sees the whole change list and is told, for a card's reads or the
+decisions, to start a new conversation from that database's page.
+One call returns at most 20,000 characters, its "left out" line included, and 60 changes, 20 decisions
+or 8 reads, newest first, in whole items, and says what it left out. The text comes partly from a SQL Server and from people (object
+names, logins, notes typed with a decision), so the tool is offered **exactly where `save_skill` is
+not**: every kept conversation and a single ask with a page. The single ask with no page, the Skills
+screen's, can save and cannot read the history; no request carries both (`conversation.tools`,
+`TestNoSkillIsSavedWhereAPageCanReach`). The answer and `ai_call` (`history_read`) say what was read.
 
 **A conversation** (`service/conversation.go`) is a run of questions and answers kakapo keeps, so the
 person can go on from an answer. The server keeps it, in memory, under an id it makes: the browser sends
@@ -259,7 +287,8 @@ Two rules hold whatever is built next:
   records.
 
 What the agent sends is pinned whole in `service/testdata/agent_request.json` (`TestAgentRequestIsPinned`),
-and the same ask sent with a page in `agent_request_page.json` (which has no `save_skill`): no live call has
+and the same ask sent with a page in `agent_request_page.json` (which has `read_history` in place of
+`save_skill`): no live call has
 proven either yet, so a change to the request is a deliberate update of those files. Both ask for a stream
 and carry two cache marks: one on the second system block, and the request's own (`cacheTail`), which
 caches up to the last block sent so a conversation's next question reads what was said from the cache.
@@ -374,7 +403,9 @@ fields, `Run`.
 4. Write what the tool changes in `agentToolChanges`, give it an input in `TestNoAgentToolAppliesAFix`, and
    update the pinned requests on purpose: `KAKAPO_UPDATE_GOLDEN=1 go test ./internal/service -run
    TestAgentRequest`, then read the diff of `testdata/agent_request.json` and of
-   `testdata/agent_request_page.json` (the same ask sent with a page: the two differ only in the user's turn).
+   `testdata/agent_request_page.json` (the same ask sent with a page: the two differ in the user's turn and in
+   what a page can reach: no `save_skill`, `read_history` in its place, and the context's words saying
+   both).
    The first tool above the strict level also comes with a test that an ask at strict does not carry it
    in the request: until such a tool exists, the level is tested as a function (`offeredTools`) and not
    where `AskAgent` applies it.
@@ -390,7 +421,7 @@ The loop (`ai/agent.go`) is not touched.
 | Judgement and statements | `domain` unit tests with fixed facts |
 | Routes | `api` tests against a real store and no SQL Server (a server that cannot be reached answers 502) |
 | Cards | Every card has a reader (`service/card_test.go`); a stored report never changes a card's colour (`domain`); a card read is stored only on change, also after the file is reopened and on a file that held reads before (`store/card_test.go`) |
-| The AI | `ai`, `service` and `api` tests against a stand-in for Anthropic on this machine, which answers as a stream (`ai/aitest`); none reaches Anthropic. The loop's limits, the stream and a model change part-way in `ai/agent_test.go`, rule 3 in `service/ai_tools_test.go`, the request pinned in `service/ai_pinned_test.go`, a conversation's rules in `service/conversation_test.go`, the streamed route in `api/ask_stream_test.go` |
+| The AI | `ai`, `service` and `api` tests against a stand-in for Anthropic on this machine, which answers as a stream (`ai/aitest`); none reaches Anthropic. The loop's limits, the stream and a model change part-way in `ai/agent_test.go`, rule 3 in `service/ai_tools_test.go`, the request pinned in `service/ai_pinned_test.go`, a conversation's rules in `service/conversation_test.go`, the case file's history (each kind, the caps, no server, no other database) in `service/ai_history_test.go` against a store filled with neutral rows, the streamed route in `api/ask_stream_test.go` |
 | A real server | Live tests in `collect` and `service`, skipped unless `SQLMONITOR_TEST_HOST` (and usually `SQLMONITOR_TEST_DB`) is set; each phase's own switch (`SQLMONITOR_TEST_5W`, `SQLMONITOR_TEST_TOKEN`, ...) is named in its test |
 | Screens without a server | Mock mode (section 6) |
 | A Copy text (a finding's, a decision's, the plan's, a page's) | `domain/handover_test.go`; on a real server, `service/handover_live_test.go` (every finding sent has its text, and so have the plan, each decision and the blocking page; no stored card read or report has one, as far as that server has findings in them) |

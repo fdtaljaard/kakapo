@@ -171,7 +171,9 @@ func TestAConversationIsKeptAndSentAgain(t *testing.T) {
 
 // A page's text comes partly from a SQL Server, and a saved skill is read into every later ask. So
 // an agent that a page can reach is not offered save_skill, and is told so: every conversation, and
-// a question on its own that carries a page. Only a question on its own with no page may save.
+// a question on its own that carries a page. Only a question on its own with no page may save. The
+// case file's history is such text too (ROADMAP, the AI, item 5): read_history is offered exactly
+// where save_skill is not, so no request ever carries both, the later ones of a conversation included.
 func TestNoSkillIsSavedWhereAPageCanReach(t *testing.T) {
 	ctx := context.Background()
 	svc, _, _, fake, _ := newAIService(t)
@@ -207,8 +209,28 @@ func TestNoSkillIsSavedWhereAPageCanReach(t *testing.T) {
 			offered = offered || name == "save_skill"
 		}
 		told := strings.Contains(got.System[1], noSavingWords)
+		if strings.Contains(got.System[1], historyWords) != told {
+			t.Errorf("%s: told it can read the history %v, told it cannot save %v: the two go together", c.name, !told, told)
+		}
 		if offered != c.maySave || told == c.maySave || (len(res.SkillsSaved) == 1) != c.maySave {
 			t.Errorf("%s: save_skill offered %v, told it cannot save %v, saved %d skills", c.name, offered, told, len(res.SkillsSaved))
+		}
+		// Every request of the ask, and the next question of a conversation, carries one of the two.
+		if res.Conversation != "" {
+			fake.replies = []string{message("end_turn", text("Again."))}
+			if _, err := svc.Ask(ctx, AgentAsk{Question: "And now?", Conversation: res.Conversation}, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for i, body := range fake.bodies {
+			save, history := false, false
+			for _, name := range sent(t, body).Tools {
+				save = save || name == toolSaveSkill
+				history = history || name == toolReadHistory
+			}
+			if save == history || save != c.maySave {
+				t.Errorf("%s, request %d: save_skill %v, read_history %v: exactly one, and save_skill only where it may save", c.name, i+1, save, history)
+			}
 		}
 	}
 	if all, err := svc.Skills(ctx, 0, ""); err != nil || len(all) != 1 {

@@ -24,7 +24,8 @@ import (
 //   - One ask at a time.
 //   - It may carry pages of kakapo, whose text comes partly from a SQL Server, so its agent cannot
 //     save a skill: a saved skill is read into every later ask. Only a question on its own, with no
-//     page, is offered save_skill.
+//     page, is offered save_skill. The case file's history (read_history) is such text too, so it is
+//     offered exactly where save_skill is not: no request carries both.
 
 const (
 	// The most questions one conversation takes, and the most it may have grown to before the next.
@@ -42,7 +43,8 @@ type conversation struct {
 	serverID int64
 	database string
 	level    ai.Access
-	// mayLearn is whether the agent is offered save_skill: never when a page can reach it.
+	// mayLearn is whether the agent is offered save_skill: never when a page can reach it. It is offered
+	// read_history exactly when it is not.
 	mayLearn bool
 	skills   []domain.Skill
 	// context is the second system block, the same for every ask so Anthropic's cache is read.
@@ -57,10 +59,10 @@ type conversation struct {
 // time; only use is new.
 func (c *conversation) tools(reach AgentReach, use *agentUse) []ai.Tool {
 	tools := offeredTools(agentTools(reach, c.serverID, c.database, c.skills, use), c.level)
-	if !c.mayLearn {
-		tools = withoutTool(tools, toolSaveSkill)
+	if c.mayLearn {
+		return withoutTool(tools, toolReadHistory)
 	}
-	return tools
+	return withoutTool(tools, toolSaveSkill)
 }
 
 // conversationFor is the conversation an ask belongs to: a kept one by its id, or a new one. A new one

@@ -159,6 +159,8 @@ type AICall struct {
 	// The text is not kept.
 	PageTitle string
 	PageChars int
+	// HistoryRead is what the agent read of kakapo's stored history of the server, as the answer says it.
+	HistoryRead []string
 }
 
 // LogAICall writes one row of ai_call.
@@ -167,12 +169,13 @@ func (s *Store) LogAICall(ctx context.Context, c AICall) error {
 	defer s.mu.Unlock()
 	if _, err := s.db.ExecContext(ctx,
 		`INSERT INTO ai_call (called_at, purpose, model, server_id, db_name, rounds, input_tokens, output_tokens,
-		   skills_read, skills_saved, question, answer, error, access, checks_read, page_title, page_chars)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		   skills_read, skills_saved, question, answer, error, access, checks_read, page_title, page_chars, history_read)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		time.Now().UTC().Truncate(time.Second), c.Purpose, c.Model, nullID(c.ServerID), nullIfEmpty(c.Database), c.Rounds,
 		c.InputTokens, c.OutputTokens, nullIfEmpty(strings.Join(c.SkillsRead, ",")), nullIfEmpty(strings.Join(c.SkillsSaved, ",")),
 		nullIfEmpty(c.Question), nullIfEmpty(c.Answer), nullIfEmpty(c.Error), nullIfEmpty(c.Access),
-		nullIfEmpty(strings.Join(c.ChecksRead, "\n")), nullIfEmpty(c.PageTitle), nullID(int64(c.PageChars))); err != nil {
+		nullIfEmpty(strings.Join(c.ChecksRead, "\n")), nullIfEmpty(c.PageTitle), nullID(int64(c.PageChars)),
+		nullIfEmpty(strings.Join(c.HistoryRead, "\n"))); err != nil {
 		return fmt.Errorf("log AI call: %w", err)
 	}
 	return nil
@@ -183,7 +186,8 @@ func (s *Store) AICalls(ctx context.Context) ([]AICall, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT purpose, model, coalesce(server_id, 0), coalesce(db_name, ''), rounds, input_tokens, output_tokens,
 		   coalesce(skills_read, ''), coalesce(skills_saved, ''), coalesce(question, ''), coalesce(answer, ''), coalesce(error, ''),
-		   coalesce(access, ''), coalesce(checks_read, ''), coalesce(page_title, ''), coalesce(page_chars, 0)
+		   coalesce(access, ''), coalesce(checks_read, ''), coalesce(page_title, ''), coalesce(page_chars, 0),
+		   coalesce(history_read, '')
 		 FROM ai_call ORDER BY id`)
 	if err != nil {
 		return nil, fmt.Errorf("read AI calls: %w", err)
@@ -192,13 +196,16 @@ func (s *Store) AICalls(ctx context.Context) ([]AICall, error) {
 	var out []AICall
 	for rows.Next() {
 		var c AICall
-		var read, saved, checks string
+		var read, saved, checks, history string
 		if err := rows.Scan(&c.Purpose, &c.Model, &c.ServerID, &c.Database, &c.Rounds, &c.InputTokens, &c.OutputTokens,
-			&read, &saved, &c.Question, &c.Answer, &c.Error, &c.Access, &checks, &c.PageTitle, &c.PageChars); err != nil {
+			&read, &saved, &c.Question, &c.Answer, &c.Error, &c.Access, &checks, &c.PageTitle, &c.PageChars, &history); err != nil {
 			return nil, fmt.Errorf("read AI calls: %w", err)
 		}
 		if checks != "" {
 			c.ChecksRead = strings.Split(checks, "\n")
+		}
+		if history != "" {
+			c.HistoryRead = strings.Split(history, "\n")
 		}
 		if read != "" {
 			c.SkillsRead = strings.Split(read, ",")

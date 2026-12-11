@@ -36,13 +36,7 @@ var handoverOwners = map[string]string{
 // field is empty left out. "None" (no window, no effort) says nothing, so it is left out of the "What
 // to do" line, as on the card. asOf is when the finding was read; the zero time leaves the line out.
 func FindingHandover(f Finding, p HandoverPlace, asOf time.Time) string {
-	head := f.Title + " (" + f.CheckID + ", " + string(f.Severity) + ")"
-	if object := HandoverObject(f.Object, p.Server, p.Database); object != "" {
-		head += ": " + object
-	}
-	if where := joinFilled(" / ", p.Server, p.Database); where != "" {
-		head += " on " + where
-	}
+	head := findingHead(f, p)
 	if !asOf.IsZero() {
 		head += "\nAs of " + handoverTime(asOf, p.Zone)
 	}
@@ -74,6 +68,18 @@ func FindingHandover(f Finding, p HandoverPlace, asOf time.Time) string {
 		handoverSection("Evidence", f.Evidence),
 		handoverBuild(p.Version),
 	)
+}
+
+// findingHead is the first line of a finding's block: its title, check, severity, object and place.
+func findingHead(f Finding, p HandoverPlace) string {
+	head := f.Title + " (" + f.CheckID + ", " + string(f.Severity) + ")"
+	if object := HandoverObject(f.Object, p.Server, p.Database); object != "" {
+		head += ": " + object
+	}
+	if where := joinFilled(" / ", p.Server, p.Database); where != "" {
+		head += " on " + where
+	}
+	return head
 }
 
 // HandoverObject is what the finding is about (the table, file, column or job: Finding.Object), or ""
@@ -322,19 +328,7 @@ func overviewHandover(o Overview, p HandoverPlace) string {
 	}
 	parts := []string{head, state, handoverSection("Needs attention now", strings.Join(flags, "\n"))}
 	for _, c := range o.Cards {
-		lines := []string{c.Title + ": " + c.StatusText, c.Question, c.Verdict, c.Note}
-		if c.ToDo > 0 {
-			// The counts as the card says them on screen (countsText in web/src/components/instance-card.tsx).
-			counts := []string{fmt.Sprintf("%d to do", c.ToDo)}
-			if c.ForClientIT > 0 {
-				counts = append(counts, fmt.Sprintf("%d for the client's IT", c.ForClientIT))
-			}
-			if c.Fixable > 0 {
-				counts = append(counts, fmt.Sprintf("%d can be applied from kakapo", c.Fixable))
-			}
-			lines = append(lines, strings.Join(counts, ", ")+".")
-		}
-		parts = append(parts, joinFilled("\n", lines...))
+		parts = append(parts, cardAnswer(c))
 	}
 	if o.MaintenancePlan != nil {
 		parts = append(parts, handoverSection("Maintenance plan", o.MaintenancePlan.Text))
@@ -349,6 +343,24 @@ func overviewHandover(o Overview, p HandoverPlace) string {
 		return text // each decision's block ends with the build line
 	}
 	return joinFilled("\n\n", text, handoverBuild(p.Version))
+}
+
+// cardAnswer is a card's answer as the database page's text says it: its title and state, its
+// question, its verdict and note, and its counts.
+func cardAnswer(c Card) string {
+	lines := []string{c.Title + ": " + c.StatusText, c.Question, c.Verdict, c.Note}
+	if c.ToDo > 0 {
+		// The counts as the card says them on screen (countsText in web/src/components/instance-card.tsx).
+		counts := []string{fmt.Sprintf("%d to do", c.ToDo)}
+		if c.ForClientIT > 0 {
+			counts = append(counts, fmt.Sprintf("%d for the client's IT", c.ForClientIT))
+		}
+		if c.Fixable > 0 {
+			counts = append(counts, fmt.Sprintf("%d can be applied from kakapo", c.Fixable))
+		}
+		lines = append(lines, strings.Join(counts, ", ")+".")
+	}
+	return joinFilled("\n", lines...)
 }
 
 // planRowWords are a plan piece's status in words, as the Maintenance plan row shows them

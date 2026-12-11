@@ -98,7 +98,36 @@ last). Each tool is a tool over something the service already does.
    a real browser (mock mode does not use the route; the route's events are seen in Go tests). Not built: answers drawn as anything but plain text; an Explain
    button on one finding; a skill built from a conversation (the agent proposes, a person saves); a
    conversation kept past kakapo's exit, or its id in `ai_call`.
-5. Case-file history: earlier reads, changes and decisions.
+5. Case-file history: earlier reads, changes and decisions. Built 2026-12-11: one tool, `read_history`,
+   at the strict level, with one field: `changes`, `decisions` or a card's id. It reads the store only
+   and takes no server or database: it reads the ask's own, a database's question sees that database's
+   history and what is server-wide and never another database's, an ask about the server with no
+   database sees the server's whole change list (as the What changed? page lists it) and no card's
+   reads or decisions, and an ask about no server is told there is none. Each
+   kind is said in words kakapo already has: the What changed? list built from the case file alone, each
+   row as the screen's Copy line (the screen and the tool now share that half of `Service.Changes`); a
+   database's decision records as the decision row says them; a card's stored reads, newest first, each
+   as the database page says a card, with the newest read's findings as their Copy blocks, written at
+   read time, and the earlier reads' as their first lines. One call returns at most 20,000 characters
+   and 60 changes, 20 decisions or 8 reads, in whole items, and says what it left out. Decided in code,
+   for the owner to confirm: the tool is offered only where `save_skill` is not (every conversation and
+   an ask with a page), because its text comes partly from a SQL Server and from people; so the Skills
+   screen's question box cannot read the history, and no request carries both. The answer and `ai_call`
+   (a new column, `history_read`) say what was read, and the panel shows it; the strict level's words now
+   say that the history leaves the machine. Both pinned requests were updated on purpose: the one without
+   a page is unchanged, the one with a page gained the tool. Seen: Go tests against a store filled with
+   neutral rows (each kind, the caps, no server, no database, another database's rows of every source
+   left out, the tool and `save_skill` never in one request) and an ask through the stand-in; the panel's
+   step line and its "Read ..." line in mock mode; and the tool run once over a copy of a real case
+   file, where every kind answered within its cap (the longest, a card's eight reads, about 18,600
+   characters). Not seen: any real call to Anthropic. Not built: what an earlier read's findings said
+   (only the newest read has them in full; an earlier one has each finding's first line, so the agent
+   sees a finding come and go but not its value move); the stored reports (deadlocks, the
+   blocking history, CHECKDB room and runs, the live sample, memory snapshots, Query Store snapshots); a
+   card's check statuses (only its findings); the statements and rollbacks of a change (only its line);
+   what is read live beside the What changed? list (the last log backups, so a change to the full
+   recovery model stays flagged red; and the actions another kakapo install wrote on the server); the
+   decision row as built from a fresh read; and a search or a time window over the history.
 6. A read-only query: one validated statement, bounded and logged.
 7. A proposed change: the AI drafts, a person's Apply runs it.
 

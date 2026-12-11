@@ -23,8 +23,8 @@ const accessLevels: AIAccessLevel[] = [
     id: "strict",
     name: "Strict read-only",
     built: true,
-    sees: "Your question, the page of kakapo you ask it about, its skills and kakapo's own record of each of its checks. It cannot ask SQL Server anything.",
-    leaves: "Your question, the name and description of every skill that applies, and the full text of each skill it reads go to Anthropic, with kakapo's own text about its checks. When you ask about a page, so does that page's text, as kakapo wrote it for the page's Copy buttons: it names the server, the database and its objects, and can hold query text and the names of logins, programs and machines. In the assistant's panel each next question is sent with the questions and answers before it.",
+    sees: "Your question, the page of kakapo you ask it about, its skills, kakapo's own record of each of its checks, and, in the assistant's panel or with a page, what kakapo has kept about the server and database you ask about: its earlier reads of a card, what changed and what kakapo applied, and the decisions recorded. It cannot ask SQL Server anything.",
+    leaves: "Your question, the name and description of every skill that applies, and the full text of each skill it reads go to Anthropic, with kakapo's own text about its checks. When you ask about a page, so does that page's text, as kakapo wrote it for the page's Copy buttons: it names the server, the database and its objects, and can hold query text and the names of logins, programs and machines. When it reads what kakapo has kept about the server, that goes too: earlier findings, what changed and who changed it, and the decisions recorded with the reasons people gave, naming the server, the database, its objects, and the logins and machines involved. In the assistant's panel each next question is sent with the questions and answers before it.",
   },
   {
     id: "read",
@@ -219,6 +219,8 @@ function mockAnswer(ask: AskBody): AskResult {
   const asked = (mockConversations.get(conversation) ?? 0) + 1
   const read = at(ask.server, ask.database).slice(0, 2)
   const memory = /memory/i.test(ask.question) || /memory/i.test(page?.title ?? "")
+  // As kakapo offers read_history: only where the agent cannot save a skill (a page, or a conversation).
+  const history = ask.server > 0 && (page !== undefined || conversation !== "") && /chang|since|before|decid/i.test(ask.question)
   return {
     answer:
       "Mock data: no question was sent to Anthropic.\n\n" +
@@ -230,6 +232,7 @@ function mockAnswer(ask: AskBody): AskResult {
     skillsRead: read.map((k) => k.name),
     skillsSaved: [],
     checksRead: memory ? ["Max server memory is configured (Setup and configuration)"] : [],
+    historyRead: history ? ["kakapo's record of what changed on this server"] : [],
     page: page?.title.trim() ?? "",
     conversation,
   }
@@ -252,7 +255,7 @@ export async function mockAskStream(ask: AskBody, onEvent: (event: AskEvent) => 
   onEvent({ type: "text", text: "Let me look that up." })
   await pause(500)
   onEvent({ type: "reset" })
-  for (const name of [...result.checksRead.map((c) => `kakapo's record of the check ${c}`), ...result.skillsRead.map((k) => `the skill ${k}`)]) {
+  for (const name of [...result.checksRead.map((c) => `kakapo's record of the check ${c}`), ...result.skillsRead.map((k) => `the skill ${k}`), ...result.historyRead]) {
     onEvent({ type: "step", text: `Reading ${name}` })
     await pause(700)
   }

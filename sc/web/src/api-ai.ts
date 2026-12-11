@@ -78,6 +78,7 @@ export interface AskResult {
   skillsRead: string[]
   skillsSaved: Skill[]
   checksRead: string[] // kakapo's checks whose records the agent read, each by its title and card
+  historyRead: string[] // what the agent read of kakapo's stored history of the server, in words for the person
   page: string // the title of the page the question was asked about; "" for none
   conversation: string // the id of the kept conversation the answer belongs to; "" for a question on its own
 }

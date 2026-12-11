@@ -22,9 +22,10 @@ func TestAgentRequestIsPinned(t *testing.T) {
 	pinnedRequest(t, "agent_request.json", ai.Page{})
 }
 
-// The same ask sent with a page: the request differs from the one above only in the user's turn, which
-// carries the page between its marks before the question. Nothing of the page is in the system blocks,
-// and the tools are the same.
+// The same ask sent with a page: the request differs from the one above in the user's turn, which
+// carries the page between its marks before the question, and in what a page can reach
+// (conversation.go): no save_skill, the context's words that the agent cannot save from here, and
+// read_history in its place. Nothing of the page is in the system blocks.
 func TestAgentRequestWithAPageIsPinned(t *testing.T) {
 	pinnedRequest(t, "agent_request_page.json", ai.Page{
 		Title: "Blocking",
