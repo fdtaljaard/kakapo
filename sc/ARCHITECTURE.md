@@ -162,13 +162,15 @@ Phase 5y, as reshaped by step 3 of the review (2026-12-09):
   and `service` already imports `ai`. `NewAI` takes the `ai.Endpoint`: `main` passes the empty one, which is
   Anthropic, and only tests pass a stand-in's.
 - **`service.AgentReach`** is everything of kakapo the agent's tools can reach: today, reading skills,
-  saving a skill the agent wrote, and reading the case file's history (a card's stored reads, the What
-  changed? list built from the store, a database's decision records). `*Service` satisfies it, and `main` passes the service in. It is a narrow
+  saving a skill the agent wrote, reading the case file's history (a card's stored reads, the What
+  changed? list built from the store, a database's decision records), and asking a SQL Server one checked
+  SELECT (`AgentQuery`, below). `*Service` satisfies it, and `main` passes the service in. It is a narrow
   interface `service` defines for itself where the AI meets it, as the review recommends (5.7); the only
   other one is `Busy` (`service/runs.go`).
 - **Skills** are case-file data like any other and stay on `Service` (`service/ai.go`, lower half).
 
-The agent has four tools, all at the strict level, and no access to SQL Server: `read_skill`,
+The agent has four tools at the strict level, which reach no SQL Server, and one at the read-only level,
+`query_sql` (below): `read_skill`,
 `save_skill`, `read_history` (below), and `read_check`, which hands it kakapo's own record of a check (`domain.CheckKnowledge`: the
 record's text and the fixes kakapo offers for it). Every ask lists the checks by id and title
 (`domain.CheckList`, about 3,600 characters) ahead of the skills, so the agent can pick a record. The
@@ -272,11 +274,13 @@ own question stays plain text. What registers what:
 holds), read-only (also reads SQL Server through kakapo), full access (also drafts a change for a person's
 Apply). Every tool's record says the lowest level it needs, and `offeredTools` (`service/ai_tools.go`) hands
 the model only the tools the level allows: this is the one place the level is applied. A tool that says no
-level is offered at none. The level is one setting for the install (`ai.access`), read by `AI.access`, which
-takes the server's id and does not look at it yet: a level for each server later changes where the value is
-kept and nothing else. Nothing saved, or a saved value that is not a built level, is strict. Only strict
-is built: `SetAIAccess` refuses the other two, so an install never holds a level whose tools arrive later
-without anyone choosing them. The words the AI screen shows for each level (what the AI sees, what leaves
+level is offered at none. The level is each server's own (the owner, 2026-12-11): a column of the server's
+row (`server.ai_access`, so it goes when the server does), read by `AI.access` and set by `SetAIAccess`
+(`PUT /api/ai/access` with the server's id). Raising one server raises no other; a question about no server
+is strict. Nothing saved, or a saved value that is not a built level, is strict. Strict and read-only are
+built, in two steps (system only, then system and schema): `SetAIAccess` refuses full access, so a server never holds a level whose tools arrive later without
+anyone choosing them. A kept conversation holds the level it started at and is refused once its server's
+level changes. The words the AI screen shows for each level (what the AI sees, what leaves
 the machine) are in `ai.AccessLevels` and must stay true of what is built.
 
 Two rules hold whatever is built next:
@@ -290,10 +294,76 @@ Two rules hold whatever is built next:
   design. `ai.Tool` has nothing of Anthropic's in it, so another face (an MCP server) can offer the same
   records.
 
+**Asking the SQL Server** (`service/ai_query.go`, item 6) is `query_sql`: the agent writes one SELECT and
+kakapo decides whether it runs. The AI never holds a connection; the statement goes through
+`Service.AgentQuery` on kakapo's own connection to the ask's server, in the ask's database. The owner's rule
+is that no row of a client's table and no statistics histogram leaves the machine, and "system views only"
+does not give that by itself (they also hold password hashes, credentials and histograms), so there are two
+checks and either refuses:
+
+- `domain.CheckAgentStatement` (`domain/agentsql.go`) reads the text: one SELECT, no comment, variable or
+  temporary table; every view or table function after FROM, JOIN, APPLY or a comma must be on kakapo's
+  list (`agentSysObjects`, `agentMsdbObjects`) and named with its schema; every function called must be on
+  `agentFunctions` (`LOGINPROPERTY` and `CERTPRIVATEKEY` are why that is a list of what is allowed); only
+  the ask's database, master, msdb and tempdb may be named. What it does not know it refuses by name.
+  It must see every keyword SQL Server sees, so it reads narrowly: a number is read by SQL Server's own
+  greedy rule (`1.`, `1.e5`, `1e` and `1e+` are numbers to it) and a letter straight after one is refused
+  (SQL Server reads `1FROM` as `1 FROM`); outside a string or a quoted name only plain ASCII is read; the
+  words that end a FROM list are reserved words only (`WINDOW` can be an alias, so it is not one of
+  them). As a second net, two rules hold wherever a name stands: a name with `sys`, `dbo` or an empty
+  part names an object and must be on the list, and a bare name that begins with `sys` is refused
+  (SQL Server finds its old system tables, `syscomments` and `syslogins` among them, with no schema).
+- `domain.CheckAgentPlan` reads the estimated plan SQL Server gives for the same bytes
+  (`SET SHOWPLAN_XML ON`, which runs nothing): exactly one statement, a plain SELECT, no object with a
+  schema other than `sys` (or a listed table of msdb's `dbo`), no other database, no function of the
+  database, no remote operator, and nothing that names SQL Server's own function for a login's
+  password hash (how `sys.sql_logins` reads it). This is what catches a table reached through a view, a synonym or a
+  subquery the text check misread. It cannot tell a harmless system view from a sensitive one: only the
+  list can.
+
+Each entry of a list has a group, as the owner split it: *system* (SQL Server about itself, and objects by
+name and size) runs without asking; *schema* (columns, keys, constraints, the code of views and procedures)
+asks the person first, each statement (below). Which views are in which group was put to the owner and confirmed (2026-12-11): names, sizes,
+indexes, query text and plans are system; it is one field a view to change. `collect.RunAgentStatement` does the plan and the run on one pinned connection that is thrown away
+afterwards, fails closed if SQL Server answers the plan's question with anything but a plan, and runs under
+`LOCK_TIMEOUT 5000`, `DEADLOCK_PRIORITY LOW`, read uncommitted, 30 seconds (the statement is cancelled on
+the server), 200 rows (the rest is not fetched), 4,000 characters a value and 20,000 in all; one question
+runs at most 12 statements. Every statement is kept in `ai_statement` with its outcome (ran, refused,
+failed), the reason, the rows and the time, never what came back; the answer carries them
+(`AgentAnswer.Statements`) and the panel shows each one. What comes back is about the whole instance
+(every database's name and backup history, every session's login and machine), which the level's words on
+the AI screen say. Like `read_history` it is never offered beside `save_skill`.
+
+**A schema statement asks first.** The owner's option (2026-12-11) is a level of its own between
+read-only and full access, `ai.AccessReadSchema` ("Read-only, system and schema"), with no tool of its
+own: it widens what `query_sql` may do, which `levelsThatWidenATool` in the tests writes down.
+
+- *The agent only proposes.* `Service.AgentQuery` never runs a statement of the schema group. Its
+  `SchemaRule` says whether one is put to the person (outcome `asked`, kept in `ai_statement`) or refused:
+  refused on a server at the system-only level, in an ask that is not a kept conversation (there is
+  nowhere for the answer to come back), and when one already waits. The conversation holds at most one
+  (`conversation.pending`), by an id kakapo made.
+- *Only the person runs.* Run in the panel sends an ask with `run` set to that id and nothing else that
+  is used: the statement is the one kakapo kept, the question is kakapo's own words
+  (`allowedQuestion`), no page rides along. `AI.Ask` refuses everything it can refuse first (level, key,
+  conversation, length, the busy lock), then runs the statement through `Service.RunAllowedStatement`,
+  which is not on `AgentReach`: the tools are handed `AgentReach`, so nothing they hold can run one. It
+  takes the same path as any statement (`agentStatement`: both checks, the limits, the log), so allowing
+  a statement does not widen what it may read. A value of such a statement keeps its line ends (a
+  comment in code ends at one) and may be 16,000 characters.
+- *What it returned is data.* It goes to the model in the user's turn as its own block (`ai.Read`,
+  between `<kakapo_result>` marks, a closing mark inside it broken), never in the question, so
+  `ai_call` keeps kakapo's words and never the code.
+- *It lapses.* Any other question drops the waiting statement (`lapsed`); Don't run drops it
+  (`declined`, `POST /api/agent/decline`). If the statement ran and the call to Anthropic then failed, it
+  stays allowed for another Run. A statement whose run is refused or fails is dropped and the person is
+  told why.
+
 What the agent sends is pinned whole in `service/testdata/agent_request.json` (`TestAgentRequestIsPinned`),
-and the same ask sent with a page in `agent_request_page.json` (which has `read_history` in place of
-`save_skill`): no live call has
-proven either yet, so a change to the request is a deliberate update of those files. Both ask for a stream
+the same ask sent with a page in `agent_request_page.json` (which has `read_history` in place of
+`save_skill`), the same on a server set to read-only in `agent_request_read.json` (one more paragraph
+of context and `query_sql`), and with the schema option in `agent_request_read_schema.json`: no live call has
+proven any of them yet, so a change to the request is a deliberate update of those files. Both ask for a stream
 and carry two cache marks: one on the second system block, and the request's own (`cacheTail`), which
 caches up to the last block sent so a conversation's next question reads what was said from the cache.
 

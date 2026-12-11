@@ -5,7 +5,7 @@ import { CircleQuestionMark, FileText, Loader2, RotateCcw, Square, X, XCircle } 
 import { aiApi, type AISettings } from "@/api-ai"
 import { AnswerText } from "@/components/answer-text"
 import { Button } from "@/components/ui/button"
-import { useAssistant, type Turn } from "@/lib/assistant"
+import { placeOf, useAssistant, type Turn } from "@/lib/assistant"
 import { aiPath, skillsPath } from "@/lib/paths"
 
 // The assistant's panel (lib/assistant.ts): beside the page from the large breakpoint up, so the page
@@ -91,7 +91,16 @@ function Body() {
 function Intro({ ai }: { ai: AISettings }) {
   const a = useAssistant()
   // What the AI sees at the level it runs at, in the words kakapo keeps true of what is built (ai/access.go).
-  const level = ai.accessLevels.find((l) => l.id === ai.access)
+  // The level is the server's own; a page of no server is at the first one.
+  const { pathname } = useLocation()
+  const server = placeOf(pathname).server
+  const access = ai.serverAccess.find((s) => s.id === server)?.access ?? ai.access
+  // Each level's words say what it adds to the ones before it, so all of them up to this one are shown.
+  const upTo = ai.accessLevels.findIndex((l) => l.id === access)
+  const sees = ai.accessLevels
+    .slice(0, upTo + 1)
+    .map((l) => l.sees)
+    .join(" ")
   return (
     <div className="grid gap-3 text-sm">
       <p>
@@ -113,7 +122,7 @@ function Intro({ ai }: { ai: AISettings }) {
         </Link>
       </p>
       <p className="text-muted-foreground">
-        {level ? `It sees: ${level.sees} ` : ""}It never changes anything itself, and it cannot save a skill from here:
+        {sees ? `It sees: ${sees} ` : ""}It never changes anything itself, and it cannot save a skill from here:
         skills are kept on the{" "}
         <Link to={skillsPath} className="underline">
           Skills
@@ -125,6 +134,7 @@ function Intro({ ai }: { ai: AISettings }) {
 }
 
 function TurnView({ turn }: { turn: Turn }) {
+  const a = useAssistant()
   const r = turn.result
   const read = r ? [...r.checksRead.map((c) => `the check ${c}`), ...r.skillsRead.map((k) => `the skill ${k}`), ...r.historyRead] : []
   return (
@@ -144,6 +154,35 @@ function TurnView({ turn }: { turn: Turn }) {
           <Loader2 className="size-3.5 animate-spin" />
           {turn.doing || (turn.text ? "Writing…" : "Thinking…")}
         </p>
+      )}
+      {r && r.statements.length > 0 && (
+        <div className="grid gap-1.5">
+          <p className="text-xs text-muted-foreground">Its statements for this SQL Server:</p>
+          {r.statements.map((s, i) => (
+            <div key={i} className="min-w-0 rounded-md bg-muted p-2 text-xs">
+              <pre className="overflow-x-auto font-mono whitespace-pre-wrap break-words">{s.sql}</pre>
+              <p className={`mt-1 ${s.outcome === "ran" || s.outcome === "asked" ? "text-muted-foreground" : "text-destructive"}`}>
+                {s.outcome === "ran" && `${s.rows} ${s.rows === 1 ? "row" : "rows"}${s.more ? ", and there were more" : ""}`}
+                {s.outcome === "refused" && `Not run: ${s.reason}`}
+                {s.outcome === "failed" && `Failed: ${s.reason}`}
+                {s.outcome === "asked" &&
+                  (s.id && s.id === a.waiting
+                    ? "Not run. This reads how the database is built, and what it returns goes to Anthropic. It runs only if you press Run."
+                    : "It asked you first. This no longer waits for your answer.")}
+              </p>
+              {s.outcome === "asked" && s.id && s.id === a.waiting && (
+                <div className="mt-2 flex gap-2">
+                  <Button size="xs" disabled={a.busy} onClick={() => a.run(s.id!)}>
+                    Run
+                  </Button>
+                  <Button size="xs" variant="outline" disabled={a.busy} onClick={() => a.decline(s.id!)}>
+                    Don't run
+                  </Button>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
       )}
       {turn.state === "failed" && (
         <p className="flex items-start gap-1.5 text-destructive" role="alert">

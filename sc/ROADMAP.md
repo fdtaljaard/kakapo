@@ -128,7 +128,43 @@ last). Each tool is a tool over something the service already does.
    what is read live beside the What changed? list (the last log backups, so a change to the full
    recovery model stays flagged red; and the actions another kakapo install wrote on the server); the
    decision row as built from a fresh read; and a search or a time window over the history.
-6. A read-only query: one validated statement, bounded and logged.
+6. A read-only query: one validated statement, bounded and logged. **First step built 2026-12-11**: the
+   level is each server's own, off (strict) by default, set on the AI screen; and `query_sql`, one SELECT
+   of the agent's own over SQL Server's views, checked twice before it runs (kakapo's reading of the text
+   against its own lists, then SQL Server's estimated plan, which runs nothing), bounded (30 seconds, 200
+   rows, 12 statements a question), kept in the case file and shown in the panel (ARCHITECTURE section 7,
+   "Asking the SQL Server"). The owner's decisions (2026-12-11): per server; an option of *System only*
+   or *System and schema*; system statements run and are shown; schema statements (how the database is
+   built, never rows) ask first, each one; object code may go to Anthropic. Seen: both checks in unit
+   tests, each alone; on a real SQL Server 2025 Express through `TestRunAgentStatementLive` and
+   `TestAgentQueryLive` (what runs, the plan refusing a table, a view over one, a subquery, two statements,
+   SELECT INTO, a histogram and another database with the text check left out, the row cap, the time
+   limit stopping the statement on the server); the AI screen and the panel in mock mode. Not seen: any
+   real call to Anthropic, so no statement a model wrote; a server other than that one version. **Second
+   step built 2026-12-11**: the *System and schema* option, a level of its own per server. There the
+   agent can propose one statement at a time about how the database is built; the panel shows it with
+   Run and Don't run, and only Run runs it, through a path no tool can reach, under the same two checks
+   and limits; what it returned goes to the agent as data in its own block, and the case file keeps the
+   statement and its outcome (asked, ran, declined, lapsed), never the code (ARCHITECTURE section 7, "A
+   schema statement asks first"). Seen: the flow against the stand-in for Anthropic
+   (`TestASchemaStatementWaitsForThePerson`: refused at system only and outside a conversation, one at a
+   time, Run runs once, a lowered level or a later question stops it); schema statements on the real
+   server through the person's path (`sys.columns`, `sys.sql_modules`, `OBJECT_DEFINITION`, keys and
+   constraints; an allowed statement over a table still refused by the plan); the panel in mock mode.
+   Not seen: a model proposing one. Not
+   built: the methods of a value (`.value`, `.nodes`), so a plan is read as text; XML
+   or JSON shaping; a value longer than 4,000 characters (16,000 for an allowed schema statement); msdb's job steps and mail (they can hold a
+   password); Availability Group and Extended Events views. Two reviews of the first draft found three
+   kinds of statement that passed the text check and read a sensitive system view (a number run into
+   `FROM`, in two forms, and `WINDOW` used as an alias); all are closed, each with a test that fails
+   without its fix, and with a second net in each check. The text
+   check stays the only guard for the sensitive system views other than the password hash and the
+   histogram, so any change to it needs its refusals extended first. The split, confirmed by the owner on 2026-12-11:
+   object names and sizes, indexes, query text and plans are *system* (the pages show them already) and
+   run without asking; columns, keys, constraints and stored code are *schema*. He confirmed it knowing
+   that query text and plans show part of the schema without the ask: a plan names tables, columns and
+   indexes, and the text of a statement that ran inside a procedure is the procedure's whole code. The
+   level's words say so.
 7. A proposed change: the AI drafts, a person's Apply runs it.
 
 The owner's requirement for the AI's access (2026-12-10), three levels, each a longer list of tools offered

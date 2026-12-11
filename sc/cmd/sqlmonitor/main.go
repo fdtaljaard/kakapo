@@ -80,7 +80,7 @@ func run(port int, dataDir string, openWindow bool) (err error) {
 	svc := service.New(st, cred.New(installID), version)
 	// The AI is its own part beside the service: its key in Credential Manager (docs/phase5y-contract.md),
 	// and the service as all of kakapo its tools can reach.
-	assistant := service.NewAI(st, cred.NewKeys(installID), svc, ai.Endpoint{})
+	assistant := service.NewAI(st, cred.NewKeys(installID), svc, svc, ai.Endpoint{})
 	presence := &api.Presence{}
 	svc.SetBusy(presence) // a long fix running in the background keeps the app up (docs/phase4f-contract.md)
 	// api.App has the guard around everything: nothing answers a request that is not from this machine's own page.

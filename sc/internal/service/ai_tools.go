@@ -31,14 +31,37 @@ type AgentReach interface {
 	CardReadHistory(ctx context.Context, serverID int64, database string, card domain.CardID) ([]domain.StoredCardRead, int, error)
 	ChangeHistory(ctx context.Context, serverID int64, database string) ([]domain.AuditRow, error)
 	Decisions(ctx context.Context, serverID int64, database string) ([]domain.DecisionRecord, error)
+	// AgentQuery runs one statement the agent wrote on the SQL Server serverID, when kakapo allows it
+	// (ai_query.go), and says what became of it.
+	// It never runs a statement that reads how the database is built: schema says whether such a one is
+	// put to the person or refused. Nothing a tool can reach runs one (RunAllowedStatement is not here).
+	AgentQuery(ctx context.Context, serverID int64, database, statement string, schema SchemaRule) (domain.AgentRows, domain.AgentStatementRun)
+}
+
+// SchemaRule is what becomes, in one ask, of a statement that reads how the database is built: put to
+// the person (Ask), or refused with Refusal as the reason.
+type SchemaRule struct {
+	Ask     bool
+	Refusal string
+}
+
+// pendingStatement is a statement put to the person, waiting for their answer.
+type pendingStatement struct {
+	id  string
+	sql string
 }
 
 // agentUse is what one ask's tools did, for the answer and the log. One per ask, never shared.
 type agentUse struct {
 	skillsRead  []string
 	skillsSaved []domain.Skill
-	checksRead  []string // each by its title and card, as a person knows it
-	historyRead []string // what of the case file's history was read, in words for the person
+	checksRead  []string                   // each by its title and card, as a person knows it
+	historyRead []string                   // what of the case file's history was read, in words for the person
+	statements  []domain.AgentStatementRun // every statement asked of the SQL Server, run or not
+	// schema is this ask's rule for a statement that reads how the database is built, and asked the one
+	// that was put to the person in this ask, if any: one at a time.
+	schema SchemaRule
+	asked  *pendingStatement
 	// tell, when it is not nil, is told what a tool is doing as it starts, in words for the person.
 	tell func(doing string)
 }
@@ -51,13 +74,27 @@ func (u *agentUse) doing(format string, args ...any) {
 
 // agentContext is what an ask is told after the agent's instructions: kakapo's checks, which never
 // change, then what this ask is about and the skills it may read, and last, when it cannot save a
-// skill (mayLearn false), that it cannot and that it can read the case file's history instead.
-func agentContext(skills []domain.Skill, onServer, onDatabase, mayLearn bool) string {
+// skill (mayLearn false), that it cannot and that it can read the case file's history instead, and,
+// when it may ask the SQL Server itself (canQuery), that it can, and (schema) that a statement about
+// how the database is built is put to the person first.
+func agentContext(skills []domain.Skill, onServer, onDatabase, mayLearn, canQuery, schema bool) string {
 	text := "kakapo's checks, by card (id: title):\n\n" + domain.CheckList() + "\n" + domain.SkillCatalogue(skills, onServer, onDatabase)
 	if !mayLearn {
 		text = strings.TrimRight(text, "\n") + "\n\n" + noSavingWords + "\n\n" + historyWords + "\n"
 	}
+	if canQuery {
+		text = strings.TrimRight(text, "\n") + "\n\n" + queryWords + "\n"
+		if schema {
+			text = strings.TrimRight(text, "\n") + "\n\n" + querySchemaWords + "\n"
+		}
+	}
 	return text
+}
+
+// canQuery is whether an ask at level about serverID is offered query_sql: at the read-only level, about
+// a server, and never where it could save a skill (mayLearn).
+func canQuery(level ai.Access, serverID int64, mayLearn bool) bool {
+	return level.Allows(ai.AccessRead) && serverID > 0 && !mayLearn
 }
 
 // What an agent that is not offered save_skill is told (conversation.go has the rule).
@@ -87,7 +124,7 @@ func withoutTool(tools []ai.Tool, name string) []ai.Tool {
 // agentTools are all the tools of one ask about serverID and database (0 and "" for no server), with
 // the skills that ask sees. What they do is noted in use. Each says the access level it needs; which of
 // them the model is offered is offeredTools' to say.
-func agentTools(reach AgentReach, serverID int64, database string, skills []domain.Skill, use *agentUse) []ai.Tool {
+func agentTools(reach AgentReach, serverID int64, database string, skills []domain.Skill, schema bool, use *agentUse) []ai.Tool {
 	scopes := domain.SkillScopesFor(serverID > 0, database != "")
 	return []ai.Tool{
 		{
@@ -173,6 +210,7 @@ func agentTools(reach AgentReach, serverID int64, database string, skills []doma
 			},
 		},
 		historyTool(reach, serverID, database, use),
+		queryTool(reach, serverID, database, schema, use),
 	}
 }
 

@@ -251,6 +251,22 @@ var migrations = []string{
 	// 18: what an ask to the AI read of kakapo's stored history of the server (ROADMAP, the AI, item 5),
 	// one to a line, as the answer says it.
 	`ALTER TABLE ai_call ADD COLUMN IF NOT EXISTS history_read VARCHAR;`,
+	// 19: the AI's access level is each server's own (ROADMAP, the AI, item 6): NULL is the strict
+	// level. It is a column of the server so that it goes when the server does. And every statement the
+	// SQL agent wrote for a server: the ones that ran, the ones kakapo refused and the ones that failed.
+	`ALTER TABLE server ADD COLUMN IF NOT EXISTS ai_access VARCHAR;
+	 CREATE SEQUENCE IF NOT EXISTS seq_ai_statement START 1;
+	 CREATE TABLE IF NOT EXISTS ai_statement (
+	   id INTEGER PRIMARY KEY DEFAULT nextval('seq_ai_statement'),
+	   asked_at TIMESTAMP NOT NULL,
+	   server_id INTEGER NOT NULL,
+	   db_name VARCHAR,
+	   statement VARCHAR NOT NULL,
+	   outcome VARCHAR NOT NULL,
+	   reason VARCHAR,
+	   row_count INTEGER,
+	   ms INTEGER
+	 );`,
 }
 
 // InstallID returns the id of this data file, made once on first use. Stored passwords are

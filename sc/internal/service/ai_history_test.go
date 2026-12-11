@@ -99,7 +99,7 @@ func historyFixture(t *testing.T, st *store.Store) int64 {
 // runHistory runs read_history of an ask about serverID and database once.
 func runHistory(t *testing.T, reach AgentReach, serverID int64, database, what string, use *agentUse) string {
 	t.Helper()
-	for _, tool := range agentTools(reach, serverID, database, nil, use) {
+	for _, tool := range agentTools(reach, serverID, database, nil, false, use) {
 		if tool.Name == toolReadHistory {
 			out, err := tool.Run(context.Background(), json.RawMessage(`{"what":"`+what+`"}`))
 			if err != nil {

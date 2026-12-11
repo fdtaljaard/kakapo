@@ -25,7 +25,10 @@ import (
 //   - It may carry pages of kakapo, whose text comes partly from a SQL Server, so its agent cannot
 //     save a skill: a saved skill is read into every later ask. Only a question on its own, with no
 //     page, is offered save_skill. The case file's history (read_history) is such text too, so it is
-//     offered exactly where save_skill is not: no request carries both.
+//     offered exactly where save_skill is not: no request carries both. What a SQL Server returns
+//     (query_sql, ai_query.go) is such text as well, and is never offered beside save_skill either.
+//   - It holds at most one statement put to the person (pending). Their next ask answers it: Run, by
+//     the statement's id, runs it and hands the agent what it returned; any other question drops it.
 
 const (
 	// The most questions one conversation takes, and the most it may have grown to before the next.
@@ -52,15 +55,18 @@ type conversation struct {
 	said    ai.Conversation
 	// lastPage is the page the conversation was last sent.
 	lastPage ai.Page
-	used     time.Time
+	// pending is the statement put to the person that they have not answered; nil for none. It is
+	// answered by the next ask: run when that ask allows it by its id, dropped when it is anything else.
+	pending *pendingStatement
+	used    time.Time
 }
 
 // tools are the conversation's tools for one ask, noting what they do in use. The same tools every
 // time; only use is new.
 func (c *conversation) tools(reach AgentReach, use *agentUse) []ai.Tool {
-	tools := offeredTools(agentTools(reach, c.serverID, c.database, c.skills, use), c.level)
+	tools := offeredTools(agentTools(reach, c.serverID, c.database, c.skills, c.level.Allows(ai.AccessReadSchema), use), c.level)
 	if c.mayLearn {
-		return withoutTool(tools, toolReadHistory)
+		return withoutTool(withoutTool(tools, toolReadHistory), toolQuery)
 	}
 	return withoutTool(tools, toolSaveSkill)
 }
@@ -89,7 +95,20 @@ func (a *AI) conversationFor(ctx context.Context, in AgentAsk, level ai.Access, 
 	}
 	mayLearn := in.Conversation == "" && !withPage
 	return &conversation{serverID: in.Server, database: in.Database, level: level, mayLearn: mayLearn, skills: skills,
-		context: agentContext(skills, in.Server > 0, in.Database != "", mayLearn)}, nil
+		context: agentContext(skills, in.Server > 0, in.Database != "", mayLearn, canQuery(level, in.Server, mayLearn), level.Allows(ai.AccessReadSchema))}, nil
+}
+
+// schemaRule is what becomes of a statement that reads how the database is built in one ask of the
+// conversation: put to the person only at the level that allows it and in a conversation kakapo keeps
+// (kept), because the person's answer comes as its next ask.
+func (c *conversation) schemaRule(kept bool) SchemaRule {
+	switch {
+	case !c.level.Allows(ai.AccessReadSchema):
+		return SchemaRule{Refusal: querySchemaSystemOnly}
+	case !kept:
+		return SchemaRule{Refusal: querySchemaNoConversation}
+	}
+	return SchemaRule{Ask: true}
 }
 
 // keep notes that conv was used and returns its id. asked is what the ask named: "" for a question on
@@ -113,9 +132,14 @@ func (a *AI) keep(asked string, conv *conversation) string {
 		}
 		delete(a.kept, oldest)
 	}
-	b := make([]byte, 16)
-	rand.Read(b) // never fails (crypto/rand)
-	id := hex.EncodeToString(b)
+	id := newID()
 	a.kept[id] = conv
 	return id
+}
+
+// newID is an id nobody can guess, for a conversation or a statement put to the person.
+func newID() string {
+	b := make([]byte, 16)
+	rand.Read(b) // never fails (crypto/rand)
+	return hex.EncodeToString(b)
 }

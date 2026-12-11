@@ -1,7 +1,8 @@
 package ai
 
 // Access is how far the AI may reach, as the owner set it out (ROADMAP.md, "Then the AI, as tools"):
-// three levels, each a longer list of tools offered to the model. Whatever the level, the AI never
+// three levels, each a longer list of tools offered to the model, and within the read-only one the
+// owner's option of system only or system and schema, kept here as a level of its own. Whatever the level, the AI never
 // holds a connection: everything it gets comes through kakapo.
 //
 // The zero value is no level at all, never the lowest one: a tool that does not say its level is
@@ -13,6 +14,9 @@ const (
 	AccessStrict Access = "strict"
 	// AccessRead: also reads SQL Server, through kakapo.
 	AccessRead Access = "read"
+	// AccessReadSchema: read-only with the owner's wider option (2026-12-11): also reads how a database
+	// is built, each statement only after the person allows it.
+	AccessReadSchema Access = "read-schema"
 	// AccessFull: also drafts a change, which only a person's Apply runs.
 	AccessFull Access = "full"
 )
@@ -33,18 +37,27 @@ type AccessLevel struct {
 var AccessLevels = []AccessLevel{
 	{
 		ID: AccessStrict, Name: "Strict read-only", Built: true,
-		Sees:   "Your question, the page of kakapo you ask it about, its skills, kakapo's own record of each of its checks, and, in the assistant's panel or with a page, what kakapo has kept about the server and database you ask about: its earlier reads of a card, what changed and what kakapo applied, and the decisions recorded. It cannot ask SQL Server anything.",
+		Sees:   "Your question, the page of kakapo you ask it about, its skills, kakapo's own record of each of its checks, and, in the assistant's panel or with a page, what kakapo has kept about the server and database you ask about: its earlier reads of a card, what changed and what kakapo applied, and the decisions recorded.",
 		Leaves: "Your question, the name and description of every skill that applies, and the full text of each skill it reads go to Anthropic, with kakapo's own text about its checks. When you ask about a page, so does that page's text, as kakapo wrote it for the page's Copy buttons: it names the server, the database and its objects, and can hold query text and the names of logins, programs and machines. When it reads what kakapo has kept about the server, that goes too: earlier findings, what changed and who changed it, and the decisions recorded with the reasons people gave, naming the server, the database, its objects, and the logins and machines involved. In the assistant's panel each next question is sent with the questions and answers before it.",
 	},
 	{
-		ID: AccessRead, Name: "Read-only",
-		Sees:   "Also reads SQL Server through kakapo, with statements of its own that kakapo checks, limits and logs: SQL Server's own catalog, management views and Query Store, never the tables of a database.",
-		Leaves: "Also what those reads return: object names, sizes, counts, query text and plans. Never a row of a table, and never a statistics histogram.",
+		ID: AccessRead, Name: "Read-only, system only", Built: true,
+		Sees: "Also asks this SQL Server questions of its own, through kakapo, in the assistant's panel or with a page: one SELECT at a time, which kakapo checks twice before it runs, limits and keeps in the case file, and shows you. " +
+			"It reads SQL Server's own views: the state and settings of the instance and of every database on it, what is running and what ran with its query text and plans, Query Store, backup and job history, and objects by name and size. " +
+			"It never reads a table of a database, a statistics histogram, a password or a credential. Query text and plans show some of how a database is built: a plan names the tables, columns and indexes it uses, and the text of a statement that ran inside a procedure is that procedure's whole code.",
+		Leaves: "Also what those statements return, which is about the whole instance and not only the database you ask about: the name, size and backup history of every database on the server, " +
+			"the logins, programs and machines connected to it, query text and plans from any database on it, with the code of a procedure that ran and the table, column and index names a plan holds, and the names and sizes of objects, in other databases too. A value written in a query's text goes with it. Never a row of a table, and never a statistics histogram.",
+	},
+	{
+		ID: AccessReadSchema, Name: "Read-only, system and schema", Built: true,
+		Sees: "Also reads how a database is built (the one you ask about, or master, msdb or tempdb): its columns, keys and constraints, and the stored code of its views, procedures, functions and triggers. " +
+			"It proposes one such statement at a time in the assistant's panel; you see it first, and it runs only when you press Run, each time. It never reads a row of a table.",
+		Leaves: "Also what the statements you allow return: the names and types of columns, keys and constraints, and stored code as it is written, with any name, value or password written in that code.",
 	},
 	{
 		ID: AccessFull, Name: "Full access",
 		Sees:   "Also drafts a change. kakapo previews it, and only your Apply runs it: the AI never changes a server itself.",
-		Leaves: "The same as Read-only.",
+		Leaves: "The same as the level before it.",
 	},
 }
 

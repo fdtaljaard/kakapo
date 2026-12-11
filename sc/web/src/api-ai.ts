@@ -11,7 +11,9 @@ export interface AIModel {
 }
 
 // How far the AI may reach (internal/ai/access.go): each level allows what the ones before it allow.
-export type AIAccess = "strict" | "read" | "full"
+// "read" is read-only with system statements only; "read-schema" also lets the agent propose a statement
+// about how a database is built, which runs only when the person allows it.
+export type AIAccess = "strict" | "read" | "read-schema" | "full"
 
 export interface AIAccessLevel {
   id: AIAccess
@@ -28,8 +30,27 @@ export interface AISettings {
   model: string
   modelName: string
   models: AIModel[]
-  access: AIAccess
+  access: AIAccess // for a question about no server: always the strict level
+  serverAccess: ServerAccess[] // each registered server's own level
   accessLevels: AIAccessLevel[] // the narrowest first
+}
+
+// How far the AI may reach on one registered server. A server starts at the strict level.
+export interface ServerAccess {
+  id: number
+  name: string
+  access: AIAccess
+}
+
+// One statement the agent asked of the SQL Server, and what became of it. Every one is shown.
+export interface AgentStatementRun {
+  sql: string
+  // "asked": the statement reads how the database is built and waits for the person to allow it.
+  outcome: "ran" | "refused" | "failed" | "asked"
+  id?: string // names a statement that was asked, for the person's Run or Don't run
+  rows: number
+  more: boolean // the statement had more rows than kakapo reads
+  reason?: string // why it was refused or how it failed
 }
 
 export interface AIReply {
@@ -79,6 +100,7 @@ export interface AskResult {
   skillsSaved: Skill[]
   checksRead: string[] // kakapo's checks whose records the agent read, each by its title and card
   historyRead: string[] // what the agent read of kakapo's stored history of the server, in words for the person
+  statements: AgentStatementRun[] // what the agent asked of the SQL Server itself, in order
   page: string // the title of the page the question was asked about; "" for none
   conversation: string // the id of the kept conversation the answer belongs to; "" for a question on its own
 }
@@ -100,6 +122,9 @@ export interface AskBody {
   page?: AskPage
   explain?: boolean
   conversation?: string
+  // The id of the statement the agent proposed in this conversation and the person allows, instead of a
+  // question. Only the id is sent: kakapo runs the statement it kept.
+  run?: string
 }
 
 // What the page is told while the agent answers (internal/api/ai.go): pieces of the answer, a note before a
@@ -176,7 +201,11 @@ export const aiApi = {
   saveKey: (key: string) => request<AISettings>("/api/ai/key", { method: "PUT", body: JSON.stringify({ key }) }),
   removeKey: () => request<AISettings>("/api/ai/key", { method: "DELETE" }),
   setModel: (model: string) => request<AISettings>("/api/ai/model", { method: "PUT", body: JSON.stringify({ model }) }),
-  setAccess: (access: AIAccess) => request<AISettings>("/api/ai/access", { method: "PUT", body: JSON.stringify({ access }) }),
+  // The person's no to a statement the agent proposed.
+  decline: (conversation: string, statement: string) =>
+    request<void>("/api/agent/decline", { method: "POST", body: JSON.stringify({ conversation, statement }) }),
+  setAccess: (server: number, access: AIAccess) =>
+    request<AISettings>("/api/ai/access", { method: "PUT", body: JSON.stringify({ server, access }) }),
   testMessage: () => request<AIReply>("/api/ai/test-message", { method: "POST" }),
 
   skills: (p: SkillPlace) => request<Skill[]>(`/api/skills${placeQuery(p)}`),

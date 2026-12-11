@@ -25,7 +25,6 @@ import (
 const (
 	settingAIModel   = "ai.anthropic.model"
 	settingAIKeyHint = "ai.anthropic.key_hint"
-	settingAIAccess  = "ai.access"
 
 	aiCheckTimeout = 30 * time.Second
 	aiAskTimeout   = 5 * time.Minute
@@ -33,9 +32,10 @@ const (
 
 // AI is kakapo's AI: its key, its model and the SQL agent.
 type AI struct {
-	store *store.Store
-	keys  cred.KeyStore
-	reach AgentReach
+	store  *store.Store
+	keys   cred.KeyStore
+	reach  AgentReach
+	runner StatementRunner
 	// at is where the client calls: Anthropic, always (NewAI). It is never read from the environment,
 	// a setting or a request.
 	at ai.Endpoint
@@ -47,8 +47,17 @@ type AI struct {
 // NewAI builds the AI on the case file st, with its key in keys (main passes Credential Manager) and
 // reach as everything of kakapo its tools can get to (main passes the Service). at is where it calls:
 // main passes the zero Endpoint, which is Anthropic, and only a test passes a stand-in server.
-func NewAI(st *store.Store, keys cred.KeyStore, reach AgentReach, at ai.Endpoint) *AI {
-	return &AI{store: st, keys: keys, reach: reach, at: at, kept: map[string]*conversation{}}
+//
+// runner runs a statement the person allowed (main passes the Service). It is apart from reach on
+// purpose: the tools get reach, and nothing they are handed can run such a statement.
+func NewAI(st *store.Store, keys cred.KeyStore, reach AgentReach, runner StatementRunner, at ai.Endpoint) *AI {
+	return &AI{store: st, keys: keys, reach: reach, runner: runner, at: at, kept: map[string]*conversation{}}
+}
+
+// StatementRunner runs a statement about how a database is built that the person allowed in the
+// assistant's panel (Service.RunAllowedStatement).
+type StatementRunner interface {
+	RunAllowedStatement(ctx context.Context, serverID int64, database, statement string) (domain.AgentRows, domain.AgentStatementRun)
 }
 
 // AISettings is what the AI screen shows. It never carries the key.
@@ -59,9 +68,19 @@ type AISettings struct {
 	Model     string     `json:"model"`
 	ModelName string     `json:"modelName"`
 	Models    []ai.Model `json:"models"`
-	// Access is how far the AI may reach, and AccessLevels are the levels there are (ai/access.go).
+	// Access is how far the AI may reach when a question is about no server, which is always the
+	// strict level; ServerAccess is each registered server's own level; AccessLevels are the levels
+	// there are (ai/access.go).
 	Access       ai.Access        `json:"access"`
+	ServerAccess []ServerAccess   `json:"serverAccess"`
 	AccessLevels []ai.AccessLevel `json:"accessLevels"`
+}
+
+// ServerAccess is how far the AI may reach on one registered server.
+type ServerAccess struct {
+	ID     int64     `json:"id"`
+	Name   string    `json:"name"`
+	Access ai.Access `json:"access"`
 }
 
 var errNoAIKey = newError(KindConflict, "No Anthropic API key is saved. Add one on the AI screen.")
@@ -77,7 +96,18 @@ func (a *AI) AISettings(ctx context.Context) (AISettings, error) {
 		return AISettings{}, err
 	}
 	out := AISettings{Provider: ai.Provider, Model: model, ModelName: ai.ModelName(model), Models: ai.Models,
-		Access: level, AccessLevels: ai.AccessLevels}
+		Access: level, ServerAccess: []ServerAccess{}, AccessLevels: ai.AccessLevels}
+	servers, err := a.store.ListServers(ctx)
+	if err != nil {
+		return AISettings{}, err
+	}
+	for _, srv := range servers {
+		own, err := a.access(ctx, srv.ID)
+		if err != nil {
+			return AISettings{}, err
+		}
+		out.ServerAccess = append(out.ServerAccess, ServerAccess{ID: srv.ID, Name: srv.Name, Access: own})
+	}
 	if _, err := a.aiKey(); err == nil {
 		out.HasKey = true
 		if out.KeyHint, err = a.store.Setting(ctx, settingAIKeyHint); err != nil {
@@ -98,13 +128,19 @@ func (a *AI) aiModel(ctx context.Context) (string, error) {
 	return model, nil
 }
 
-// access is how far the AI may reach when it is asked about serverID (0 for no server). Today there is
-// one level for the whole install and serverID is not looked at: it is taken so that a level for each
-// server later changes where the value is kept and nothing else. Nothing saved, or a saved value that
-// is not a level kakapo has built, is the strict level; a level that could not be read fails the ask.
+// access is how far the AI may reach when it is asked about serverID (0 for no server). The level is
+// each server's own (the owner, 2026-12-11): raising it on one client's server raises it nowhere else,
+// and a server starts at the strict level. A question about no server is at the strict level. Nothing
+// saved, or a saved value that is not a level kakapo has built, is the strict level; a level that could
+// not be read fails the ask.
 func (a *AI) access(ctx context.Context, serverID int64) (ai.Access, error) {
-	_ = serverID
-	v, err := a.store.Setting(ctx, settingAIAccess)
+	if serverID <= 0 {
+		return ai.AccessStrict, nil
+	}
+	v, err := a.store.ServerAIAccess(ctx, serverID)
+	if errors.Is(err, store.ErrNotFound) {
+		return "", newError(KindNotFound, "server %d is not registered", serverID)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -114,9 +150,9 @@ func (a *AI) access(ctx context.Context, serverID int64) (ai.Access, error) {
 	return ai.AccessStrict, nil
 }
 
-// SetAIAccess sets how far the AI may reach. A level kakapo has not built is refused, so that an
-// install never holds a level whose tools arrive later without anyone choosing them.
-func (a *AI) SetAIAccess(ctx context.Context, level string) (AISettings, error) {
+// SetAIAccess sets how far the AI may reach on one server. A level kakapo has not built is refused, so
+// that a server never holds a level whose tools arrive later without anyone choosing them.
+func (a *AI) SetAIAccess(ctx context.Context, serverID int64, level string) (AISettings, error) {
 	want := ai.Access(strings.TrimSpace(level))
 	if !want.Known() {
 		return AISettings{}, newError(KindInvalid, "unknown access level %q", level)
@@ -124,7 +160,16 @@ func (a *AI) SetAIAccess(ctx context.Context, level string) (AISettings, error) 
 	if !want.Built() {
 		return AISettings{}, newError(KindConflict, "%s is not built yet: the AI has nothing to do at that level. It stays at %s.", want.Name(), ai.AccessStrict.Name())
 	}
-	if err := a.store.SetSetting(ctx, settingAIAccess, string(want)); err != nil {
+	// The strict level is kept as nothing saved, which is what a server starts with.
+	saved := string(want)
+	if want == ai.AccessStrict {
+		saved = ""
+	}
+	err := a.store.SetServerAIAccess(ctx, serverID, saved)
+	if errors.Is(err, store.ErrNotFound) {
+		return AISettings{}, newError(KindNotFound, "server %d is not registered", serverID)
+	}
+	if err != nil {
 		return AISettings{}, err
 	}
 	return a.AISettings(ctx)
@@ -338,6 +383,9 @@ type AgentAnswer struct {
 	ChecksRead []string `json:"checksRead"`
 	// HistoryRead is what the agent read of kakapo's stored history of the server, in words for the person.
 	HistoryRead []string `json:"historyRead"`
+	// Statements are the statements the agent asked of the SQL Server, in order, each with what became
+	// of it: the person is shown every one.
+	Statements []domain.AgentStatementRun `json:"statements"`
 	// Page is the title of the page the question was asked about; "" for none.
 	Page string `json:"page"`
 	// Conversation is the id of the kept conversation this answer belongs to; "" for a question on its own.
@@ -391,6 +439,10 @@ type AgentAsk struct {
 	// Conversation is "" for a question on its own, "new" to start a conversation kakapo keeps, or
 	// the id of a kept one to go on with it.
 	Conversation string `json:"conversation"`
+	// Run is the id of the statement the agent proposed in this conversation and the person now
+	// allows, instead of a question: kakapo runs it and hands the agent what it returned. Only the id
+	// comes from the page; the statement is the one kakapo kept.
+	Run string `json:"run"`
 }
 
 // AskAgent asks the SQL agent one question on its own and waits for the whole answer: what the
@@ -416,10 +468,19 @@ type AgentEvent struct {
 // answer as it is written and what the agent does on the way; the answer returned is the whole of it
 // either way.
 func (a *AI) Ask(ctx context.Context, in AgentAsk, tell func(AgentEvent)) (AgentAnswer, error) {
-	out := AgentAnswer{SkillsRead: []string{}, SkillsSaved: []domain.Skill{}, ChecksRead: []string{}, HistoryRead: []string{}}
+	out := AgentAnswer{SkillsRead: []string{}, SkillsSaved: []domain.Skill{}, ChecksRead: []string{}, HistoryRead: []string{},
+		Statements: []domain.AgentStatementRun{}}
 	question := strings.TrimSpace(in.Question)
 	if in.Explain {
 		question = explainQuestion
+	}
+	allowing := strings.TrimSpace(in.Run)
+	if allowing != "" {
+		if in.Conversation == "" || in.Conversation == newConversation {
+			return out, newError(KindInvalid, "A statement is allowed in the conversation that proposed it.")
+		}
+		// Nothing rides along with the person's yes: kakapo's own words, and no page.
+		question, in.Explain, in.Page = allowedQuestion, false, ai.Page{}
 	}
 	if question == "" {
 		return out, newError(KindInvalid, "Type a question for the agent.")
@@ -459,7 +520,27 @@ func (a *AI) Ask(ctx context.Context, in AgentAsk, tell func(AgentEvent)) (Agent
 	if page == conv.lastPage {
 		sent = ai.Page{}
 	}
-	use := &agentUse{}
+	// The statement put to the person is answered by this ask: run when this ask allows it, dropped
+	// when it is anything else. Everything that can refuse the ask has done so before anything runs.
+	var read ai.Read
+	waiting := conv.pending
+	switch {
+	case allowing != "":
+		if waiting == nil || waiting.id != allowing {
+			return out, newError(KindConflict, "That statement is no longer waiting: a later question took its place. Ask again if you still want it read.")
+		}
+		rows, run := a.runner.RunAllowedStatement(ctx, conv.serverID, conv.database, waiting.sql)
+		out.Statements = append(out.Statements, run)
+		if run.Outcome != domain.AgentRan {
+			conv.pending = nil
+			return out, newError(KindConflict, "The statement did not run: %s", run.Reason)
+		}
+		read = ai.Read{Statement: run.SQL, Text: domain.AgentRowsText(rows)}
+	case waiting != nil:
+		conv.pending = nil
+		a.noteStatement(ctx, conv, waiting.sql, domain.AgentLapsed)
+	}
+	use := &agentUse{schema: conv.schemaRule(in.Conversation != "")}
 	progress := ai.Progress{}
 	if tell != nil {
 		use.tell = func(doing string) { tell(AgentEvent{Type: "step", Text: doing}) }
@@ -473,6 +554,7 @@ func (a *AI) Ask(ctx context.Context, in AgentAsk, tell func(AgentEvent)) (Agent
 		Context:      conv.context,
 		Tools:        conv.tools(a.reach, use),
 		Page:         sent,
+		Read:         read,
 		Conversation: &conv.said,
 		Progress:     progress,
 	})
@@ -481,11 +563,15 @@ func (a *AI) Ask(ctx context.Context, in AgentAsk, tell func(AgentEvent)) (Agent
 	out.SkillsSaved = append(out.SkillsSaved, use.skillsSaved...)
 	out.ChecksRead = append(out.ChecksRead, use.checksRead...)
 	out.HistoryRead = append(out.HistoryRead, use.historyRead...)
+	out.Statements = append(out.Statements, use.statements...)
 	if err == nil {
 		if sent.Text != "" {
 			conv.lastPage = page
 		}
 		out.Conversation = a.keep(in.Conversation, conv)
+		// What the agent put to the person in this ask now waits; a statement that was run is done. When
+		// the ask failed nothing changes: a statement that ran stays allowed for another Run.
+		conv.pending = use.asked
 	}
 
 	call := store.AICall{Purpose: "agent", Model: res.Model, ServerID: in.Server, Database: in.Database, Rounds: res.Rounds,
@@ -505,6 +591,34 @@ func (a *AI) Ask(ctx context.Context, in AgentAsk, tell func(AgentEvent)) (Agent
 		return out, aiErr(err)
 	}
 	return out, nil
+}
+
+// DeclineStatement is the person's no to the statement the agent proposed in a conversation: it is
+// dropped and the case file notes it. A statement that is no longer waiting is nothing to decline.
+func (a *AI) DeclineStatement(ctx context.Context, conversationID, statementID string) error {
+	a.mu.Lock()
+	conv, ok := a.kept[conversationID]
+	a.mu.Unlock()
+	if !ok {
+		return newError(KindNotFound, "kakapo no longer has this conversation: it keeps one only while it runs. Start a new one.")
+	}
+	if !conv.busy.TryLock() {
+		return newError(KindConflict, "The agent is still answering the last question of this conversation.")
+	}
+	defer conv.busy.Unlock()
+	if waiting := conv.pending; waiting != nil && waiting.id == statementID {
+		conv.pending = nil
+		a.noteStatement(ctx, conv, waiting.sql, domain.AgentDeclined)
+	}
+	return nil
+}
+
+// noteStatement keeps in the case file what became of a statement that was put to the person and did
+// not run. Best effort: nothing ran and nothing is passed on, so a note that fails stops nothing.
+func (a *AI) noteStatement(ctx context.Context, conv *conversation, statement, outcome string) {
+	logCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	_ = a.store.LogAIStatement(logCtx, store.AIStatement{ServerID: conv.serverID, Database: conv.database, Statement: statement, Outcome: outcome})
 }
 
 // aiErr turns the AI's own failures (Anthropic refused, could not be reached, Claude declined) into

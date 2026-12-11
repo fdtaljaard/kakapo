@@ -66,16 +66,17 @@ func aiRoutes(mux *http.ServeMux, svc *service.Service, assistant *service.AI) {
 		writeJSON(w, http.StatusOK, settings)
 	})
 
-	// How far the AI may reach. A level that is not built yet is refused (409).
+	// How far the AI may reach on one server. A level that is not built yet is refused (409).
 	mux.HandleFunc("PUT /api/ai/access", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
+			Server int64  `json:"server"`
 			Access string `json:"access"`
 		}
 		if err := readJSON(w, r, &in); err != nil {
 			writeError(w, http.StatusBadRequest, err)
 			return
 		}
-		settings, err := assistant.SetAIAccess(r.Context(), in.Access)
+		settings, err := assistant.SetAIAccess(r.Context(), in.Server, in.Access)
 		if err != nil {
 			writeError(w, statusFor(err), err)
 			return
@@ -169,6 +170,24 @@ func aiRoutes(mux *http.ServeMux, svc *service.Service, assistant *service.AI) {
 			return
 		}
 		writeJSON(w, http.StatusOK, res)
+	})
+
+	// The person's no to a statement the agent proposed (service.AI.DeclineStatement). Their yes is an
+	// ask with "run" set.
+	mux.HandleFunc("POST /api/agent/decline", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Conversation string `json:"conversation"`
+			Statement    string `json:"statement"`
+		}
+		if err := readJSON(w, r, &in); err != nil {
+			writeError(w, http.StatusBadRequest, err)
+			return
+		}
+		if err := assistant.DeclineStatement(r.Context(), in.Conversation, in.Statement); err != nil {
+			writeError(w, statusFor(err), err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
 	})
 
 	// The same ask, answered as a stream of server-sent events so the page shows the answer while it

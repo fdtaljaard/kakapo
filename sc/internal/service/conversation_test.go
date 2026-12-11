@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"sqlmonitor/internal/ai"
+	"sqlmonitor/internal/domain"
 )
 
 // sentTo is one request to Anthropic as the stand-in saw it: the tools by name, the system blocks,
@@ -280,7 +281,11 @@ func TestAFailedAskLeavesTheConversationAsItWas(t *testing.T) {
 // being answered, one more question at its limit, and a question at another access level.
 func TestWhatAConversationRefuses(t *testing.T) {
 	ctx := context.Background()
-	svc, _, _, fake, _ := newAIService(t)
+	svc, st, _, fake, _ := newAIService(t)
+	other, err := st.InsertServer(ctx, domain.ServerInput{Name: "A", Host: "a.invalid", Auth: domain.AuthWindows}, domain.ConnectionInfo{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := svc.SaveAIKey(ctx, goodKey); err != nil {
 		t.Fatal(err)
 	}
@@ -289,7 +294,7 @@ func TestWhatAConversationRefuses(t *testing.T) {
 	} else {
 		wantKind(t, "explain with no page", err, KindInvalid, "no page to explain")
 	}
-	_, err := svc.Ask(ctx, AgentAsk{Question: "Hello?", Conversation: strings.Repeat("0", 32)}, nil)
+	_, err = svc.Ask(ctx, AgentAsk{Question: "Hello?", Conversation: strings.Repeat("0", 32)}, nil)
 	wantKind(t, "an unknown id", err, KindNotFound, "no longer has this conversation")
 
 	fake.replies = []string{message("end_turn", text("Hello."))}
@@ -298,8 +303,10 @@ func TestWhatAConversationRefuses(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := first.Conversation
-	_, err = svc.Ask(ctx, AgentAsk{Question: "Two?", Conversation: id, Server: 7}, nil)
+	_, err = svc.Ask(ctx, AgentAsk{Question: "Two?", Conversation: id, Server: other.ID}, nil)
 	wantKind(t, "another server", err, KindInvalid, "another server or database")
+	_, err = svc.Ask(ctx, AgentAsk{Question: "Two?", Conversation: id, Server: 999}, nil)
+	wantKind(t, "a server that is not registered", err, KindNotFound, "not registered")
 
 	conv := svc.kept[id]
 	conv.busy.Lock()

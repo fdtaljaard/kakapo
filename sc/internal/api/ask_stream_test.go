@@ -52,7 +52,7 @@ func askApp(t *testing.T, replies *[]string) http.Handler {
 	}))
 	t.Cleanup(anthropic.Close)
 	svc := service.New(st, noCreds{}, "test")
-	assistant := service.NewAI(st, oneKey("a-test-key"), svc, ai.Endpoint{BaseURL: anthropic.URL, NoRetries: true})
+	assistant := service.NewAI(st, oneKey("a-test-key"), svc, svc, ai.Endpoint{BaseURL: anthropic.URL, NoRetries: true})
 	return App(svc, assistant, fstest.MapFS{"index.html": {Data: []byte("<html></html>")}}, &Presence{})
 }
 

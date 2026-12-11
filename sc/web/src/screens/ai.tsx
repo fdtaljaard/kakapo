@@ -66,8 +66,8 @@ export function AIScreen() {
     if (s) setSettings(s)
   }
 
-  async function setAccess(access: AIAccess) {
-    const s = await run("access", () => aiApi.setAccess(access))
+  async function setAccess(server: number, access: AIAccess) {
+    const s = await run("access", () => aiApi.setAccess(server, access))
     if (s) setSettings(s)
   }
 
@@ -220,39 +220,54 @@ export function AIScreen() {
             Access
           </CardTitle>
           <CardDescription>
-            How far the AI may reach. At every level it works through kakapo: it never connects to SQL Server
-            itself, and it never changes a server.
+            How far the AI may reach, set for each server on its own: every server starts at the first level,
+            and raising one raises no other. At every level it works through kakapo: it never connects to SQL
+            Server itself, and it never changes a server.
           </CardDescription>
         </CardHeader>
         <CardContent className="grid gap-3">
-          {settings.accessLevels.map((level) => {
-            const inUse = level.id === settings.access
-            return (
-              <div key={level.id} className={`grid gap-1 rounded-md border p-3 ${inUse ? "border-primary" : ""}`}>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className={`text-sm font-medium ${level.built ? "" : "text-muted-foreground"}`}>{level.name}</span>
-                  {inUse && <Badge>In use</Badge>}
-                  {!level.built && <Badge variant="outline">Not built yet</Badge>}
-                  {level.built && !inUse && (
-                    <Button
-                      size="xs"
-                      variant="outline"
-                      className="ml-auto"
-                      disabled={busy !== null}
-                      onClick={() => setAccess(level.id)}
-                    >
-                      {busy === "access" && <Loader2 className="animate-spin" />}
-                      Use this level
-                    </Button>
-                  )}
-                </div>
-                <p className="text-sm text-muted-foreground">{level.sees}</p>
-                <p className="text-xs text-muted-foreground">
-                  <span className="font-medium">Leaves this machine:</span> {level.leaves}
-                </p>
+          {settings.accessLevels.map((level) => (
+            <div key={level.id} className="grid gap-1 rounded-md border p-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className={`text-sm font-medium ${level.built ? "" : "text-muted-foreground"}`}>{level.name}</span>
+                {!level.built && <Badge variant="outline">Not built yet</Badge>}
               </div>
-            )
-          })}
+              <p className="text-sm text-muted-foreground">{level.sees}</p>
+              <p className="text-xs text-muted-foreground">
+                <span className="font-medium">Leaves this machine:</span> {level.leaves}
+              </p>
+            </div>
+          ))}
+          <div className="grid gap-2">
+            <p className="text-sm font-medium">Each server's level</p>
+            {settings.serverAccess.length === 0 && (
+              <p className="text-sm text-muted-foreground">No server is registered yet.</p>
+            )}
+            {settings.serverAccess.map((server) => (
+              <div key={server.id} className="flex flex-wrap items-center gap-3">
+                <span className="min-w-40 text-sm">{server.name}</span>
+                <Select
+                  value={server.access}
+                  disabled={busy !== null}
+                  onValueChange={(v) => setAccess(server.id, v as AIAccess)}
+                >
+                  <SelectTrigger className="w-72" aria-label={`The AI's access level on ${server.name}`}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {settings.accessLevels
+                      .filter((level) => level.built)
+                      .map((level) => (
+                        <SelectItem key={level.id} value={level.id}>
+                          {level.name}
+                        </SelectItem>
+                      ))}
+                  </SelectContent>
+                </Select>
+                {busy === "access" && <Loader2 className="size-4 animate-spin" />}
+              </div>
+            ))}
+          </div>
         </CardContent>
       </Card>
 

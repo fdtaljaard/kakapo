@@ -34,6 +34,8 @@ var agentReachChanges = map[string]string{
 	"CardReadHistory": "nothing: reads a card's stored reads of one database from the case file",
 	"ChangeHistory":   "nothing: reads the What changed? list from the case file, never SQL Server",
 	"Decisions":       "nothing: reads a database's decision records from the case file",
+	"AgentQuery": "nothing on the SQL Server: sends it one SELECT that kakapo's reading of the text and SQL Server's own plan both allow " +
+		"(domain/agentsql.go), which reads SQL Server's own views and never a table; and one row of the case file's statement log",
 }
 
 // What each of the agent's tools changes.
@@ -43,6 +45,7 @@ var agentToolChanges = map[string]string{
 	"read_check": "nothing: reads kakapo's own record of a check, which is compiled into the program",
 	"read_history": "nothing: reads the case file's history of the ask's own server and database, through " +
 		"CardReadHistory, ChangeHistory and Decisions",
+	"query_sql": "nothing on the SQL Server: asks it one checked SELECT through AgentQuery, which keeps the statement in the case file",
 }
 
 func TestAgentReachCannotApplyAFix(t *testing.T) {
@@ -108,19 +111,32 @@ func (r *recordingReach) Decisions(context.Context, int64, string) ([]domain.Dec
 	return nil, nil
 }
 
+// AgentQuery answers every statement with one row, except one that holds "refuse" or "fail".
+func (r *recordingReach) AgentQuery(_ context.Context, _ int64, _, statement string, _ SchemaRule) (domain.AgentRows, domain.AgentStatementRun) {
+	r.calls = append(r.calls, "AgentQuery")
+	switch {
+	case strings.Contains(statement, "refuse"):
+		return domain.AgentRows{}, domain.AgentStatementRun{SQL: statement, Outcome: domain.AgentRefused, Reason: "kakapo does not let the statement read from dbo.Orders."}
+	case strings.Contains(statement, "fail"):
+		return domain.AgentRows{}, domain.AgentStatementRun{SQL: statement, Outcome: domain.AgentFailed, Reason: "mssql: Invalid column name 'x'."}
+	}
+	return domain.AgentRows{Columns: []string{"name"}, Rows: [][]string{{"Sales"}}}, domain.AgentStatementRun{SQL: statement, Outcome: domain.AgentRan, Rows: 1}
+}
+
 // Every tool the agent has, in the widest ask there is (a database on a server), is run once: each is
 // on the list, and all they reach of kakapo is what the list says.
 func TestNoAgentToolAppliesAFix(t *testing.T) {
 	reach := &recordingReach{}
 	use := &agentUse{}
 	skills := []domain.Skill{{Name: "month-end-load", Description: "When month end runs.", Body: "The batch starts at 18:00.", Scope: domain.SkillDatabase, ServerID: 1, Database: "Sales"}}
-	tools := agentTools(reach, 1, "Sales", skills, use)
+	tools := agentTools(reach, 1, "Sales", skills, false, use)
 
 	inputs := map[string]string{
 		"read_skill":   `{"name":"month-end-load"}`,
 		"save_skill":   `{"name":"backup-window","description":"When backups may run.","scope":"database","body":"At 02:00.","note":"said so"}`,
 		"read_check":   `{"id":"INS02"}`,
 		"read_history": `{"what":"backups"}`,
+		"query_sql":    `{"statement":"SELECT name FROM sys.databases"}`,
 	}
 	names := []string{}
 	for _, tool := range tools {
@@ -145,13 +161,13 @@ func TestNoAgentToolAppliesAFix(t *testing.T) {
 		}
 	}
 	sort.Strings(names)
-	if want := []string{"read_check", "read_history", "read_skill", "save_skill"}; !reflect.DeepEqual(names, want) {
+	if want := []string{"query_sql", "read_check", "read_history", "read_skill", "save_skill"}; !reflect.DeepEqual(names, want) {
 		t.Errorf("the agent's tools are %v, the list says %v", names, want)
 	}
-	if want := []string{"SaveAgentSkill", "CardReadHistory"}; !reflect.DeepEqual(reach.calls, want) {
+	if want := []string{"SaveAgentSkill", "CardReadHistory", "AgentQuery"}; !reflect.DeepEqual(reach.calls, want) {
 		t.Errorf("the tools reached %v of kakapo, want %v", reach.calls, want)
 	}
-	if len(use.skillsRead) != 1 || len(use.skillsSaved) != 1 || len(use.checksRead) != 1 || len(use.historyRead) != 1 {
+	if len(use.skillsRead) != 1 || len(use.skillsSaved) != 1 || len(use.checksRead) != 1 || len(use.historyRead) != 1 || len(use.statements) != 1 {
 		t.Errorf("what the tools did was not noted: %+v", use)
 	}
 }
@@ -186,8 +202,13 @@ func TestOfferedToolsFollowTheAccessLevel(t *testing.T) {
 	}
 }
 
+// A built level that has no tool of its own, and the tool it widens instead: at "system and schema"
+// query_sql may put a statement about how the database is built to the person (ai_query.go).
+var levelsThatWidenATool = map[ai.Access]string{ai.AccessReadSchema: toolQuery}
+
 // The levels and the tools agree: the first level is the strict one and is built; a level that is
-// marked built has a tool of its own (above strict), and a level that is not built has none. So the
+// marked built has a tool of its own (above strict) or is written down above as widening one, and a
+// level that is not built has none. So the
 // day a tool for a wider level is written, this fails until that level is marked built on purpose,
 // and its words on the AI screen are read again.
 func TestAccessLevelsMatchTheTools(t *testing.T) {
@@ -195,12 +216,20 @@ func TestAccessLevelsMatchTheTools(t *testing.T) {
 		t.Fatalf("the first access level must be the strict one, and built: %+v", ai.AccessLevels)
 	}
 	toolsAt := map[ai.Access]int{}
-	for _, tool := range agentTools(&recordingReach{}, 1, "Sales", nil, &agentUse{}) {
+	names := []string{}
+	for _, tool := range agentTools(&recordingReach{}, 1, "Sales", nil, false, &agentUse{}) {
 		toolsAt[tool.Access]++
+		names = append(names, tool.Name)
 	}
 	for i, l := range ai.AccessLevels {
 		if l.Name == "" || l.Sees == "" || l.Leaves == "" {
 			t.Errorf("the level %s lacks its words: %+v", l.ID, l)
+		}
+		if widened, ok := levelsThatWidenATool[l.ID]; ok {
+			if !l.Built || toolsAt[l.ID] > 0 || !has(names, widened) {
+				t.Errorf("the level %s is written down as widening %s: it must be built, have no tool of its own, and that tool must exist", l.ID, widened)
+			}
+			continue
 		}
 		if l.Built && toolsAt[l.ID] == 0 && i > 0 {
 			t.Errorf("the level %s is marked built but no tool needs it", l.ID)
@@ -216,8 +245,8 @@ func TestAgentUseIsPerAsk(t *testing.T) {
 	reach := &recordingReach{}
 	first, second := &agentUse{}, &agentUse{}
 	skills := []domain.Skill{{Name: "a-skill", Description: "d", Body: "b", Scope: domain.SkillGlobal}}
-	one := agentTools(reach, 0, "", skills, first)
-	agentTools(reach, 0, "", skills, second)
+	one := agentTools(reach, 0, "", skills, false, first)
+	agentTools(reach, 0, "", skills, false, second)
 	if _, err := one[0].Run(context.Background(), json.RawMessage(`{"name":"a-skill"}`)); err != nil {
 		t.Fatal(err)
 	}
@@ -236,7 +265,7 @@ func TestAgentUseIsPerAsk(t *testing.T) {
 // What a tool says when it is used wrongly goes to the model word for word; these are those words.
 func TestAgentToolRefusals(t *testing.T) {
 	reach := &recordingReach{}
-	tools := agentTools(reach, 1, "", nil, &agentUse{})
+	tools := agentTools(reach, 1, "", nil, false, &agentUse{})
 	byName := map[string]ai.Tool{}
 	for _, tool := range tools {
 		byName[tool.Name] = tool

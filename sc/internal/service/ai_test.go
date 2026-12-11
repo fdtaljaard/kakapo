@@ -110,7 +110,7 @@ func newAIService(t *testing.T) (aiService, *store.Store, fakeKeys, *standIn, st
 	t.Cleanup(srv.Close)
 	keys := fakeKeys{}
 	svc := New(st, fakeCreds{}, "test")
-	assistant := NewAI(st, keys, svc, ai.Endpoint{BaseURL: srv.URL, NoRetries: true}) // the stand-in, never Anthropic
+	assistant := NewAI(st, keys, svc, svc, ai.Endpoint{BaseURL: srv.URL, NoRetries: true}) // the stand-in, never Anthropic
 	return aiService{svc, assistant}, st, keys, fake, path
 }
 
@@ -170,45 +170,86 @@ func TestAIKeyIsCheckedStoredAndNeverShown(t *testing.T) {
 	}
 }
 
-// The access level: strict unless a built level is chosen; a level that is not built is refused and
-// changes nothing; a saved value that is not a built level reads as strict.
+// The access level is each server's own: strict until a built level is chosen for that server, and
+// raising one server raises no other. A level that is not built is refused and changes nothing; a saved
+// value that is not a built level reads as strict; a question about no server is always strict.
 func TestAIAccessLevel(t *testing.T) {
 	ctx := context.Background()
 	svc, st, _, _, _ := newAIService(t)
+	var ids []int64
+	for _, name := range []string{"A", "B"} {
+		srv, err := st.InsertServer(ctx, domain.ServerInput{Name: name, Host: name + ".invalid", Auth: domain.AuthWindows}, domain.ConnectionInfo{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, srv.ID)
+	}
+	levels := func(s AISettings) string {
+		out := []string{}
+		for _, a := range s.ServerAccess {
+			out = append(out, a.Name+"="+string(a.Access))
+		}
+		return strings.Join(out, " ")
+	}
 
 	s, err := svc.AISettings(ctx)
-	if err != nil || s.Access != ai.AccessStrict || len(s.AccessLevels) != 3 {
+	if err != nil || s.Access != ai.AccessStrict || len(s.AccessLevels) != 4 || levels(s) != "A=strict B=strict" {
 		t.Fatalf("before anything is set: %+v, %v", s, err)
 	}
 	var se *Error
 	for _, c := range []struct {
-		level string
-		kind  Kind
+		server int64
+		level  string
+		kind   Kind
 	}{
-		{"read", KindConflict},
-		{"full", KindConflict},
-		{"everything", KindInvalid},
-		{"", KindInvalid},
+		{ids[0], "full", KindConflict},
+		{ids[0], "everything", KindInvalid},
+		{ids[0], "", KindInvalid},
+		{999, "read", KindNotFound},
+		{0, "read", KindNotFound},
 	} {
-		if _, err := svc.SetAIAccess(ctx, c.level); !errors.As(err, &se) || se.Kind != c.kind {
-			t.Errorf("setting %q: want kind %v, got %v", c.level, c.kind, err)
+		if _, err := svc.SetAIAccess(ctx, c.server, c.level); !errors.As(err, &se) || se.Kind != c.kind {
+			t.Errorf("setting %q on server %d: want kind %v, got %v", c.level, c.server, c.kind, err)
 		}
-		if v, _ := st.Setting(ctx, settingAIAccess); v != "" {
+		if v, _ := st.ServerAIAccess(ctx, ids[0]); v != "" {
 			t.Errorf("a refused level %q was saved as %q", c.level, v)
 		}
 	}
-	if _, err := svc.SetAIAccess(ctx, "read"); err == nil || !strings.Contains(err.Error(), "Read-only is not built yet") {
+	if _, err := svc.SetAIAccess(ctx, ids[0], "full"); err == nil || !strings.Contains(err.Error(), "Full access is not built yet") {
 		t.Errorf("the refusal should name the level in plain words: %v", err)
 	}
-	if s, err := svc.SetAIAccess(ctx, "strict"); err != nil || s.Access != ai.AccessStrict {
-		t.Errorf("setting strict: %+v, %v", s, err)
+
+	// One server is raised: the other one, and a question about no server, stay where they were.
+	if s, err := svc.SetAIAccess(ctx, ids[0], "read"); err != nil || levels(s) != "A=read B=strict" || s.Access != ai.AccessStrict {
+		t.Fatalf("raising one server: %s, %v", levels(s), err)
+	}
+	for id, want := range map[int64]ai.Access{ids[0]: ai.AccessRead, ids[1]: ai.AccessStrict, 0: ai.AccessStrict} {
+		if level, err := svc.access(ctx, id); err != nil || level != want {
+			t.Errorf("server %d is at %q, %v: want %q", id, level, err, want)
+		}
+	}
+	if _, err := svc.access(ctx, 999); !errors.As(err, &se) || se.Kind != KindNotFound {
+		t.Errorf("a server that is not registered has a level: %v", err)
+	}
+	// The wider read-only option is a level of its own, and it too is one server's.
+	if s, err := svc.SetAIAccess(ctx, ids[0], "read-schema"); err != nil || levels(s) != "A=read-schema B=strict" {
+		t.Fatalf("the schema option: %s, %v", levels(s), err)
+	}
+	if level, err := svc.access(ctx, ids[0]); err != nil || level != ai.AccessReadSchema || !level.Allows(ai.AccessRead) || level.Allows(ai.AccessFull) {
+		t.Errorf("the schema option is read as %q, %v", level, err)
+	}
+	if s, err := svc.SetAIAccess(ctx, ids[0], "strict"); err != nil || levels(s) != "A=strict B=strict" {
+		t.Errorf("back to strict: %s, %v", levels(s), err)
+	}
+	if v, _ := st.ServerAIAccess(ctx, ids[0]); v != "" {
+		t.Errorf("the strict level is kept as %q, want nothing saved", v)
 	}
 	// A value that got into the file another way never widens what the AI is offered.
-	for _, stored := range []string{"full", "read", "everything"} {
-		if err := st.SetSetting(ctx, settingAIAccess, stored); err != nil {
+	for _, stored := range []string{"full", "everything"} {
+		if err := st.SetServerAIAccess(ctx, ids[0], stored); err != nil {
 			t.Fatal(err)
 		}
-		if level, err := svc.access(ctx, 1); err != nil || level != ai.AccessStrict {
+		if level, err := svc.access(ctx, ids[0]); err != nil || level != ai.AccessStrict {
 			t.Errorf("stored %q reads as %q, %v: want strict", stored, level, err)
 		}
 	}

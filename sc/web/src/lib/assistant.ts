@@ -12,6 +12,8 @@ import type { AskPage, AskResult, SkillPlace } from "@/api-ai"
 //   - The conversation is kakapo's (internal/service/conversation.go): this file holds its id and what to
 //     show, and sends each next question with the id. What was said before is never sent from here.
 //   - A conversation is about one server and database. On another one the next question starts a new one.
+//   - A statement about how a database is built is only proposed by the agent. It runs when the person
+//     presses Run, which sends its id; any other question drops it.
 
 // One question and its answer, as the panel shows them.
 export interface Turn {
@@ -33,6 +35,11 @@ export interface Assistant {
   busy: boolean
   // moved: there is a conversation, and the page in front is about another server or database.
   moved: boolean
+  // waiting: the id of the statement the agent proposed that waits for the person's answer; null for none.
+  // run allows it (kakapo runs it and the agent goes on from what it returned), decline says no.
+  waiting: string | null
+  run: (statement: string) => void
+  decline: (statement: string) => void
   ask: (question: string, withPage: boolean) => void
   explain: () => void
   stop: () => void

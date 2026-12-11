@@ -35,6 +35,12 @@ func TestAgentRequestWithAPageIsPinned(t *testing.T) {
 
 func pinnedRequest(t *testing.T, name string, page ai.Page) {
 	t.Helper()
+	pinnedRequestAt(t, name, ai.AccessStrict, page)
+}
+
+// pinnedRequestAt is pinnedRequest on a server set to level.
+func pinnedRequestAt(t *testing.T, name string, level ai.Access, page ai.Page) {
+	t.Helper()
 	ctx := context.Background()
 	svc, st, _, fake, _ := newAIService(t)
 	srv, err := st.InsertServer(ctx, domain.ServerInput{Name: "A", Host: "a.invalid", Auth: domain.AuthWindows}, domain.ConnectionInfo{})
@@ -46,6 +52,11 @@ func pinnedRequest(t *testing.T, name string, page ai.Page) {
 	}
 	if _, err := svc.SaveAIKey(ctx, goodKey); err != nil {
 		t.Fatal(err)
+	}
+	if level != ai.AccessStrict {
+		if _, err := svc.SetAIAccess(ctx, srv.ID, string(level)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	fake.replies = []string{message("end_turn", text("Yes."))}
 	if _, err := svc.AskAgent(ctx, "Is blocking at 18:30 on month end a problem?", srv.ID, "Sales", page); err != nil {
